@@ -4,10 +4,10 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>To do List | 日課・四象限・ガント</title>
-    <link rel="stylesheet" href="styles.css?v=20260723-3" />
+    <link rel="stylesheet" href="styles.css?v=20260801-4" />
     <script defer src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-    <script defer src="app.js?v=20260723-3"></script>
+    <script defer src="app.js?v=20260801-4"></script>
   </head>
   <body>
     <div class="app-shell">
@@ -96,25 +96,20 @@
                   <p class="eyebrow">Daily Focus</p>
                   <h2 id="todayTitle">今日の実行</h2>
                 </div>
-                <span id="todaySummary" class="pill">0 / 0</span>
+                <div class="today-heading-meta">
+                  <span id="todayDateLabel" class="today-date"></span>
+                  <span id="todaySummary" class="pill">0 / 0</span>
+                </div>
               </div>
 
-              <div class="daily-grid">
-                <label class="field stretch">
+              <div class="today-goal-grid">
+                <label class="field monthly-goal-field">
+                  <span>今月の目標 <strong id="monthlyGoalMonth"></strong></span>
+                  <textarea id="monthlyGoal" rows="2" placeholder="今月、達成したいこと"></textarea>
+                </label>
+                <label class="field today-main-goal-field">
                   <span>今日の最重要目標</span>
                   <input id="mainGoal" type="text" placeholder="今日もっとも前進させること" />
-                </label>
-                <label class="field">
-                  <span>できたこと</span>
-                  <textarea id="reviewDone" rows="3"></textarea>
-                </label>
-                <label class="field">
-                  <span>計画との差</span>
-                  <textarea id="reviewGap" rows="3"></textarea>
-                </label>
-                <label class="field">
-                  <span>明日への改善</span>
-                  <textarea id="reviewNext" rows="3"></textarea>
                 </label>
               </div>
             </section>
@@ -161,7 +156,7 @@
                 <div id="routineList" class="routine-list"></div>
               </div>
 
-              <div class="tool-panel">
+              <div class="tool-panel focus-tasks-panel">
                 <div class="section-heading tight">
                   <div>
                     <p class="eyebrow">Focus Tasks</p>
@@ -196,6 +191,7 @@
                 </form>
 
                 <form id="todayTaskPickerForm" class="today-picker-form">
+                  <span class="today-picker-label">四象限から追加</span>
                   <select id="todayQuadrantPicker" name="quadrant" aria-label="四象限を選ぶ">
                     <option value="q1">第1象限 緊急・重要</option>
                     <option value="q2">第2象限 重要・緊急ではない</option>
@@ -210,6 +206,29 @@
                 </form>
 
                 <div id="focusTaskList" class="task-stack"></div>
+              </div>
+            </section>
+
+            <section class="tool-panel daily-review-panel">
+              <div class="section-heading tight">
+                <div>
+                  <p class="eyebrow">Daily Review</p>
+                  <h2>今日の振り返り</h2>
+                </div>
+              </div>
+              <div class="daily-review-grid">
+                <label class="field">
+                  <span>できたこと</span>
+                  <textarea id="reviewDone" rows="3"></textarea>
+                </label>
+                <label class="field">
+                  <span>計画との差</span>
+                  <textarea id="reviewGap" rows="3"></textarea>
+                </label>
+                <label class="field">
+                  <span>明日への改善</span>
+                  <textarea id="reviewNext" rows="3"></textarea>
+                </label>
               </div>
             </section>
 
@@ -243,6 +262,21 @@
               </button>
             </div>
           </div>
+          <form id="quickCaptureForm" class="quick-capture">
+            <label class="visually-hidden" for="quickCaptureTitle">To do</label>
+            <input id="quickCaptureTitle" name="title" type="text" placeholder="思いついた To do を書く" required />
+            <label class="visually-hidden" for="quickCaptureQuadrant">振り分け先</label>
+            <select id="quickCaptureQuadrant" name="quadrant" aria-label="振り分け先">
+              <option value="q1">第1象限 緊急・重要</option>
+              <option value="q2" selected>第2象限 重要・緊急ではない</option>
+              <option value="q3">第3象限 緊急・重要ではない</option>
+              <option value="q4">第4象限 緊急でも重要でもない</option>
+            </select>
+            <button class="primary-btn compact" type="submit">
+              <i data-lucide="plus"></i>
+              <span>追加</span>
+            </button>
+          </form>
           <div id="quadrantBoard" class="quadrant-board"></div>
         </section>
 

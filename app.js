@@ -73,6 +73,7 @@ function bindEvents() {
   });
 
   $("#quickTaskForm").addEventListener("submit", handleQuickTask);
+  $("#quickCaptureForm").addEventListener("submit", handleQuickCapture);
   $("#todayTaskPickerForm").addEventListener("submit", handleTodayTaskPick);
   $("#todayQuadrantPicker").addEventListener("change", renderTodayTaskPicker);
   $("#routineForm").addEventListener("submit", handleRoutineSubmit);
@@ -90,6 +91,11 @@ function bindEvents() {
   $("#taskDialogForm").elements.quadrant.addEventListener("change", syncDialogBooleansFromQuadrant);
   $("#taskDialogForm").elements.important.addEventListener("change", syncDialogQuadrantFromBooleans);
   $("#taskDialogForm").elements.urgent.addEventListener("change", syncDialogQuadrantFromBooleans);
+
+  $("#monthlyGoal").addEventListener("input", (event) => {
+    setMonthlyGoal(state.selectedDate, event.target.value);
+    scheduleSave();
+  });
 
   ["mainGoal", "reviewDone", "reviewGap", "reviewNext"].forEach((id) => {
     $(`#${id}`).addEventListener("input", (event) => {
@@ -544,6 +550,47 @@ function handleQuickTask(event) {
   saveAndRender();
 }
 
+function handleQuickCapture(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const title = String(form.elements.title.value || "").trim();
+  const quadrant = String(form.elements.quadrant.value || "q2");
+  const quadrantInfo = quadrantMeta[quadrant] || quadrantMeta.q2;
+  if (!title) return;
+
+  state.tasks.unshift({
+    id: uid("task"),
+    title,
+    projectId: currentProjectIdForNewTask(),
+    quadrant,
+    important: quadrantInfo.important,
+    urgent: quadrantInfo.urgent,
+    status: "未着手",
+    priority: quickCapturePriority(quadrant),
+    startDate: state.selectedDate,
+    dueDate: quadrantInfo.urgent ? state.selectedDate : "",
+    estimateMinutes: 0,
+    progress: 0,
+    notes: "",
+    createdAt: todayISO(),
+    completedAt: "",
+    focusDates: [],
+    focusDismissedDates: [],
+    order: nextTaskOrder(quadrant),
+  });
+
+  form.reset();
+  form.elements.quadrant.value = "q2";
+  saveAndRender(`${quadrantLabel(quadrant)}に追加しました`);
+  form.elements.title.focus();
+}
+
+function quickCapturePriority(quadrant) {
+  if (quadrant === "q1") return "A";
+  if (quadrant === "q4") return "C";
+  return "B";
+}
+
 function handleTodayTaskPick(event) {
   event.preventDefault();
   const taskId = event.currentTarget.elements.taskId.value;
@@ -722,6 +769,7 @@ function closeGasDialog() {
 async function gasSave({ silent = false } = {}) {
   if (!ensureGasReady()) return;
   if (!silent) $("#saveStatus").textContent = "GAS保存中";
+  const connectionMode = getGasConnectionMode();
 
   const payload = {
     action: "save",
@@ -733,10 +781,10 @@ async function gasSave({ silent = false } = {}) {
   };
 
   try {
-    if (getGasConnectionMode() === "vercel") {
+    if (connectionMode === "vercel") {
       await gasProxyRequest("save", { method: "POST", payload });
     } else {
-      if (!silent) await gasJsonp("ping", {}, 12000);
+      await gasJsonp("ping", {}, 12000);
       await fetch(gasConfig.url, {
         method: "POST",
         mode: "no-cors",
@@ -746,9 +794,11 @@ async function gasSave({ silent = false } = {}) {
     }
     gasConfig.lastSyncAt = new Date().toISOString();
     saveGasConfig();
-    $("#saveStatus").textContent = silent ? "自動GAS保存済み" : "GASへ送信済み";
+    $("#saveStatus").textContent = connectionMode === "vercel"
+      ? silent ? "自動GAS保存済み" : "GASへ保存済み"
+      : silent ? "自動GAS送信済み" : "GASへ送信済み";
   } catch (error) {
-    $("#saveStatus").textContent = "GAS保存失敗";
+    $("#saveStatus").textContent = "端末に保存済み / GAS保存失敗";
     if (!silent) alert(error.message || "GASへの保存に失敗しました。");
   }
 }
@@ -1033,6 +1083,10 @@ function renderProjectOptions() {
 
 function renderDaily() {
   const review = getReview(state.selectedDate);
+  const month = monthKey(state.selectedDate);
+  $("#todayDateLabel").textContent = formatLongDate(state.selectedDate);
+  $("#monthlyGoalMonth").textContent = formatMonthLabel(month);
+  setValueIfNotFocused("#monthlyGoal", getMonthlyGoal(month));
   setValueIfNotFocused("#mainGoal", review.mainGoal || "");
   setValueIfNotFocused("#reviewDone", review.reviewDone || "");
   setValueIfNotFocused("#reviewGap", review.reviewGap || "");
@@ -1646,6 +1700,20 @@ function getReview(date) {
   return state.dailyReviews[date];
 }
 
+function getMonthlyGoal(month = monthKey(state.selectedDate)) {
+  return String(state.monthlyGoals[month] || "");
+}
+
+function setMonthlyGoal(date, value) {
+  const month = monthKey(date);
+  const goal = String(value || "").trim();
+  if (goal) {
+    state.monthlyGoals[month] = goal;
+  } else {
+    delete state.monthlyGoals[month];
+  }
+}
+
 function getRoutineLog(date) {
   state.routineLog[date] ||= {};
   return state.routineLog[date];
@@ -1903,6 +1971,7 @@ function defaultState() {
     ],
     routineLog: {},
     focusTaskOrders: {},
+    monthlyGoals: {},
     dailyReviews: {
       [today]: {
         mainGoal: "",
@@ -1957,6 +2026,7 @@ function normalizeState(input) {
     routines: normalizeRoutineOrder(Array.isArray(input.routines) ? input.routines.map(normalizeRoutine).filter(Boolean) : fallback.routines),
     routineLog: input.routineLog && typeof input.routineLog === "object" ? input.routineLog : {},
     focusTaskOrders: normalizeFocusTaskOrders(input.focusTaskOrders),
+    monthlyGoals: normalizeMonthlyGoals(input.monthlyGoals),
     dailyReviews: input.dailyReviews && typeof input.dailyReviews === "object" ? input.dailyReviews : {},
   };
 }
@@ -2065,6 +2135,15 @@ function normalizeFocusTaskOrders(input) {
   );
 }
 
+function normalizeMonthlyGoals(input) {
+  if (!input || typeof input !== "object") return {};
+  return Object.fromEntries(
+    Object.entries(input)
+      .map(([month, goal]) => [normalizeMonthKey(month), String(goal || "").trim()])
+      .filter(([month, goal]) => month && goal),
+  );
+}
+
 function exportSpreadsheet() {
   const sheets = buildSheetData();
   const fileBase = `todo-list-${state.selectedDate}`;
@@ -2152,6 +2231,12 @@ function buildSheetData() {
         review.reviewNext || "",
       ]),
     ],
+    MonthlyGoals: [
+      ["月", "今月の目標"],
+      ...Object.entries(state.monthlyGoals)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([month, goal]) => [month, goal]),
+    ],
   };
 }
 
@@ -2230,6 +2315,7 @@ function stateFromWorkbookRows(workbookRows) {
   const routineRows = rowsByName(workbookRows, ["Routines", "日課"]);
   const routineLogRows = rowsByName(workbookRows, ["RoutineLog", "日課ログ"]);
   const reviewRows = rowsByName(workbookRows, ["DailyReview", "日次レビュー"]);
+  const monthlyGoalRows = rowsByName(workbookRows, ["MonthlyGoals", "月間目標"]);
 
   const projects = objectsFromRows(projectRows)
     .map((row) =>
@@ -2328,6 +2414,12 @@ function stateFromWorkbookRows(workbookRows) {
     };
   });
 
+  const monthlyGoals = Object.fromEntries(
+    objectsFromRows(monthlyGoalRows)
+      .map((row) => [normalizeMonthKey(row["月"]), String(row["今月の目標"] || "").trim()])
+      .filter(([month, goal]) => month && goal),
+  );
+
   return normalizeState({
     selectedDate: state.selectedDate,
     projects,
@@ -2335,6 +2427,7 @@ function stateFromWorkbookRows(workbookRows) {
     routines,
     routineLog,
     focusTaskOrders,
+    monthlyGoals,
     dailyReviews,
   });
 }
@@ -2489,6 +2582,33 @@ function formatMonthDay(value) {
   const date = parseDate(value);
   if (!date) return "";
   return `${date.getMonth() + 1}/${date.getDate()}`;
+}
+
+function monthKey(value) {
+  const date = normalizeDate(value) || todayISO();
+  return date.slice(0, 7);
+}
+
+function normalizeMonthKey(value) {
+  const match = String(value || "").trim().match(/^(\d{4})[-/](\d{1,2})/);
+  if (!match) return "";
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  if (!Number.isInteger(year) || month < 1 || month > 12) return "";
+  return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}`;
+}
+
+function formatMonthLabel(value) {
+  const month = normalizeMonthKey(value);
+  if (!month) return "";
+  const [year, number] = month.split("-").map(Number);
+  return `${year}年${number}月`;
+}
+
+function formatLongDate(value) {
+  const date = parseDate(value);
+  if (!date) return "";
+  return new Intl.DateTimeFormat("ja-JP", { month: "long", day: "numeric", weekday: "short" }).format(date);
 }
 
 function parseBoolean(value) {
