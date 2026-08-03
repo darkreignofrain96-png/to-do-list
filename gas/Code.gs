@@ -220,7 +220,7 @@ function normalizeDate_(value) {
 
 function loadData_() {
   const spreadsheet = getSpreadsheet_();
-  const state = readAppState_(spreadsheet);
+  const appState = readAppState_(spreadsheet);
   const sheets = {};
 
   SHEET_NAMES.forEach((name) => {
@@ -228,8 +228,9 @@ function loadData_() {
   });
 
   return {
-    state,
+    state: appState ? appState.state : null,
     sheets,
+    savedAt: appState ? appState.savedAt : '',
     spreadsheetId: spreadsheet.getId(),
     spreadsheetName: spreadsheet.getName(),
     loadedAt: new Date().toISOString(),
@@ -271,7 +272,11 @@ function readAppState_(spreadsheet) {
   const values = sheet.getDataRange().getValues();
   const stateRow = values.find((row) => row[0] === 'State JSON');
   if (!stateRow || !stateRow[1]) return null;
-  return JSON.parse(String(stateRow[1]));
+  const savedAtRow = values.find((row) => row[0] === 'Saved At');
+  return {
+    state: JSON.parse(String(stateRow[1])),
+    savedAt: savedAtRow && savedAtRow[1] ? String(savedAtRow[1]) : '',
+  };
 }
 
 function readSheet_(spreadsheet, name) {

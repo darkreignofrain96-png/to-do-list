@@ -35,6 +35,7 @@ const quadrantMeta = {
   },
 };
 
+let hasStoredState = false;
 let state = loadState();
 setSelectedDateToToday();
 let hasStoredGasConfig = false;
@@ -43,6 +44,8 @@ let uiConfig = loadUiConfig();
 let activeView = "today";
 let saveTimer = null;
 let gasSaveTimer = null;
+let gasSaveInFlight = null;
+let gasSaveQueued = false;
 let preferredProjectId = "";
 let gasProxyAvailable = false;
 let pointerTaskDrag = null;
@@ -56,7 +59,7 @@ function init() {
   bindEvents();
   render();
   updateStickyOffsets();
-  detectVercelGasProxyConfig();
+  initializeAutomaticSync();
 }
 
 function bindEvents() {
@@ -117,6 +120,8 @@ function bindEvents() {
   document.addEventListener("pointerup", handleTaskPointerUp);
   document.addEventListener("pointercancel", cancelTaskPointerDrag);
   window.addEventListener("resize", updateStickyOffsets);
+  window.addEventListener("pagehide", flushPendingSave);
+  window.addEventListener("beforeunload", flushPendingSave);
 }
 
 function handleDocumentClick(event) {
@@ -746,6 +751,7 @@ function handleGasSettingsSubmit(event) {
   saveGasConfig();
   closeGasDialog();
   $("#saveStatus").textContent = getGasConnectionMode() === "vercel" ? "Vercel GAS設定を使用" : gasConfig.url ? "GAS設定済み" : "GAS未設定";
+  if (gasConfig.autoSync) initializeAutomaticSync();
 }
 
 function openGasDialog() {
@@ -767,22 +773,43 @@ function closeGasDialog() {
 }
 
 async function gasSave({ silent = false } = {}) {
-  if (!ensureGasReady()) return;
+  if (gasSaveInFlight) {
+    gasSaveQueued = true;
+    return gasSaveInFlight;
+  }
+
+  gasSaveInFlight = performGasSave({ silent });
+  try {
+    return await gasSaveInFlight;
+  } finally {
+    gasSaveInFlight = null;
+    if (gasSaveQueued) {
+      gasSaveQueued = false;
+      scheduleGasAutoSave();
+    }
+  }
+}
+
+async function performGasSave({ silent }) {
+  if (!ensureGasReady({ openSettings: !silent })) return false;
   if (!silent) $("#saveStatus").textContent = "GAS保存中";
   const connectionMode = getGasConnectionMode();
-
+  const savedAt = gasConfig.lastLocalSaveAt || new Date().toISOString();
   const payload = {
     action: "save",
     app: "ux-todo-list-tool",
     version: 1,
-    savedAt: new Date().toISOString(),
-    state,
+    savedAt,
+    state: JSON.parse(JSON.stringify(state)),
     sheets: buildSheetData(),
   };
 
   try {
     if (connectionMode === "vercel") {
-      await gasProxyRequest("save", { method: "POST", payload });
+      const result = await gasProxyRequest("save", { method: "POST", payload });
+      if (result.savedAt && result.savedAt !== savedAt) {
+        throw new Error("GASの保存日時を確認できませんでした。");
+      }
     } else {
       await gasJsonp("ping", {}, 12000);
       await fetch(gasConfig.url, {
@@ -791,40 +818,92 @@ async function gasSave({ silent = false } = {}) {
         headers: { "Content-Type": "text/plain;charset=utf-8" },
         body: JSON.stringify(payload),
       });
+
+      const verification = await gasJsonp("load", {}, 12000);
+      if (!verification?.ok || verification.savedAt !== savedAt) {
+        throw new Error("GASへ保存後の確認に失敗しました。最新の Code.gs をデプロイしてください。");
+      }
     }
-    gasConfig.lastSyncAt = new Date().toISOString();
+
+    gasConfig.lastSyncAt = savedAt;
     saveGasConfig();
-    $("#saveStatus").textContent = connectionMode === "vercel"
-      ? silent ? "自動GAS保存済み" : "GASへ保存済み"
-      : silent ? "自動GAS送信済み" : "GASへ送信済み";
+    $("#saveStatus").textContent = silent ? "自動GAS保存済み" : "GASへ保存済み";
+    return true;
   } catch (error) {
     $("#saveStatus").textContent = "端末に保存済み / GAS保存失敗";
     if (!silent) alert(error.message || "GASへの保存に失敗しました。");
+    return false;
   }
 }
 
-async function gasLoad() {
-  if (!ensureGasReady()) return;
-  $("#saveStatus").textContent = "GAS読込中";
+async function gasLoad({ automatic = false, silent = false } = {}) {
+  if (!getGasConnectionMode()) {
+    if (!automatic) ensureGasReady();
+    return false;
+  }
+  if (!silent) $("#saveStatus").textContent = automatic ? "自動GAS読込中" : "GAS読込中";
 
   try {
     const result = getGasConnectionMode() === "vercel" ? await gasProxyRequest("load") : await gasJsonp("load");
     if (!result?.ok) throw new Error(result?.error || "GASからデータを読み込めませんでした。");
-    const loaded = normalizeGasState(result);
-    if (!loaded.tasks.length && !loaded.routines.length && !loaded.projects.length) {
-      throw new Error("GAS側に読み込めるデータがありません。");
+    if (!hasRemoteData(result)) {
+      if (!automatic) throw new Error("GAS側に読み込めるデータがありません。");
+      return false;
     }
+
+    const loaded = normalizeGasState(result);
+    const remoteSavedAt = normalizeSyncTime(result.savedAt);
+    if (automatic) {
+      return applyAutomaticGasLoad(loaded, remoteSavedAt);
+    }
+
     if (!confirm("現在の画面のデータを、GASのスプレッドシートの内容に置き換えますか？")) {
       $("#saveStatus").textContent = "読込キャンセル";
-      return;
+      return false;
     }
-    state = loaded;
-    setSelectedDateToToday();
-    saveAndRender("GAS読込済み");
+    applyLoadedGasState(loaded, remoteSavedAt, "GAS読込済み");
+    return true;
   } catch (error) {
-    $("#saveStatus").textContent = "GAS読込失敗";
-    alert(error.message || "GASからの読み込みに失敗しました。");
+    $("#saveStatus").textContent = automatic ? "端末に保存済み / 自動GAS読込失敗" : "GAS読込失敗";
+    if (!silent) alert(error.message || "GASからの読み込みに失敗しました。");
+    return false;
   }
+}
+
+function hasRemoteData(result) {
+  if (result?.savedAt || result?.state) return true;
+  return Object.values(result?.sheets || {}).some((rows) => Array.isArray(rows) && rows.length > 1);
+}
+
+function normalizeSyncTime(value) {
+  const date = new Date(value || "");
+  return Number.isNaN(date.getTime()) ? "" : date.toISOString();
+}
+
+function applyAutomaticGasLoad(loaded, remoteSavedAt) {
+  const localSavedAt = normalizeSyncTime(gasConfig.lastLocalSaveAt);
+  const remoteIsNewer = Boolean(remoteSavedAt && (!localSavedAt || remoteSavedAt > localSavedAt));
+
+  if (!hasStoredState || remoteIsNewer) {
+    applyLoadedGasState(loaded, remoteSavedAt, "自動GAS読込済み");
+    return true;
+  }
+
+  if (localSavedAt && (!remoteSavedAt || localSavedAt > remoteSavedAt)) {
+    scheduleGasAutoSave();
+  }
+  return false;
+}
+
+function applyLoadedGasState(loaded, remoteSavedAt, status) {
+  state = loaded;
+  setSelectedDateToToday();
+  saveState(status, {
+    scheduleCloud: false,
+    savedAt: remoteSavedAt || new Date().toISOString(),
+    syncedAt: remoteSavedAt || new Date().toISOString(),
+  });
+  render();
 }
 
 async function gasTest() {
@@ -846,6 +925,12 @@ function scheduleGasAutoSave() {
   if (!gasConfig.autoSync || !getGasConnectionMode()) return;
   clearTimeout(gasSaveTimer);
   gasSaveTimer = setTimeout(() => gasSave({ silent: true }), 1800);
+}
+
+async function initializeAutomaticSync() {
+  await detectVercelGasProxyConfig();
+  if (!gasConfig.autoSync || !getGasConnectionMode()) return;
+  await gasLoad({ automatic: true, silent: true });
 }
 
 function ensureGasReady({ openSettings = true } = {}) {
@@ -969,12 +1054,13 @@ function loadGasConfig() {
         url: String(parsed.url || ""),
         autoSync: Boolean(parsed.autoSync),
         lastSyncAt: String(parsed.lastSyncAt || ""),
+        lastLocalSaveAt: String(parsed.lastLocalSaveAt || ""),
       };
     }
   } catch {
     localStorage.removeItem(GAS_CONFIG_KEY);
   }
-  return { url: "", autoSync: false, lastSyncAt: "" };
+  return { url: "", autoSync: false, lastSyncAt: "", lastLocalSaveAt: "" };
 }
 
 function saveGasConfig() {
@@ -1001,7 +1087,10 @@ function saveUiConfig() {
 function isValidGasUrl(value) {
   try {
     const url = new URL(value);
-    return url.protocol === "https:" && /script\.google\.com$/.test(url.hostname) && url.pathname.includes("/macros/");
+    return url.protocol === "https:"
+      && /script\.google\.com$/.test(url.hostname)
+      && url.pathname.includes("/macros/")
+      && !url.pathname.includes("/test-deployment/");
   } catch {
     return false;
   }
@@ -1883,8 +1972,8 @@ function progressPct(task) {
   return Math.max(0, Math.min(100, Math.round(Number(task.progress || 0) * 100)));
 }
 
-function saveAndRender(status = "保存済み") {
-  saveState(status);
+function saveAndRender(status = "保存済み", options = {}) {
+  saveState(status, options);
   render();
 }
 
@@ -1894,10 +1983,28 @@ function scheduleSave() {
   saveTimer = setTimeout(() => saveState("保存済み"), 280);
 }
 
-function saveState(status = "保存済み") {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  $("#saveStatus").textContent = status;
-  scheduleGasAutoSave();
+function flushPendingSave() {
+  if (!saveTimer) return;
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  saveState("保存済み");
+}
+
+function saveState(status = "保存済み", { scheduleCloud = true, savedAt = "", syncedAt = "" } = {}) {
+  const localSavedAt = savedAt || new Date().toISOString();
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    hasStoredState = true;
+    gasConfig.lastLocalSaveAt = localSavedAt;
+    if (syncedAt) gasConfig.lastSyncAt = syncedAt;
+    saveGasConfig();
+    $("#saveStatus").textContent = status;
+    if (scheduleCloud) scheduleGasAutoSave();
+    return true;
+  } catch (error) {
+    $("#saveStatus").textContent = "端末への保存に失敗";
+    return false;
+  }
 }
 
 function setSelectedDateToToday() {
@@ -1907,7 +2014,10 @@ function setSelectedDateToToday() {
 function loadState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return normalizeState(JSON.parse(raw));
+    if (raw) {
+      hasStoredState = true;
+      return normalizeState(JSON.parse(raw));
+    }
   } catch {
     localStorage.removeItem(STORAGE_KEY);
   }
