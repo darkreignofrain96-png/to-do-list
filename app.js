@@ -525,34 +525,40 @@ function reorderRoutineByDrop(routineId, targetElement, clientY) {
 function handleQuickTask(event) {
   event.preventDefault();
   const form = event.currentTarget;
-  const data = new FormData(form);
-  const important = Boolean(data.get("important"));
-  const urgent = Boolean(data.get("urgent"));
-  const quadrant = quadrantFromBooleans(important, urgent);
-  state.tasks.unshift({
+  const title = String(form.elements.title.value || "").trim();
+  if (!title) {
+    form.elements.title.focus();
+    return;
+  }
+
+  const quadrant = String(form.elements.quadrant.value || "q1");
+  const quadrantInfo = quadrantMeta[quadrant] || quadrantMeta.q1;
+  const task = {
     id: uid("task"),
-    title: String(data.get("title")).trim(),
-    projectId: String(data.get("projectId") || ""),
+    title,
+    projectId: String(form.elements.projectId.value || ""),
     quadrant,
-    important,
-    urgent,
+    important: quadrantInfo.important,
+    urgent: quadrantInfo.urgent,
     status: "未着手",
-    priority: String(data.get("priority") || "A"),
+    priority: quickCapturePriority(quadrant),
     startDate: state.selectedDate,
-    dueDate: String(data.get("dueDate") || state.selectedDate),
+    dueDate: state.selectedDate,
     estimateMinutes: 30,
     progress: 0,
     notes: "",
     createdAt: todayISO(),
     completedAt: "",
-    focusDates: [],
+    focusDates: [state.selectedDate],
     focusDismissedDates: [],
     order: nextTaskOrder(quadrant),
-  });
+  };
+  state.tasks.unshift(task);
+  appendFocusTaskOrder(task, state.selectedDate);
   form.reset();
-  form.elements.important.checked = true;
-  form.elements.dueDate.value = state.selectedDate;
-  saveAndRender();
+  form.elements.quadrant.value = "q1";
+  saveAndRender("今日のタスクを追加しました");
+  form.elements.title.focus();
 }
 
 function handleQuickCapture(event) {
@@ -675,7 +681,7 @@ function handleTaskDialogSubmit(event) {
   const form = event.currentTarget;
   const data = new FormData(form);
   const quadrant = String(data.get("quadrant") || quadrantFromBooleans(form.elements.important.checked, form.elements.urgent.checked));
-  const quadrantInfo = quadrantMeta[quadrant] || quadrantMeta.q2;
+  const quadrantInfo = quadrantMeta[quadrant] || quadrantMeta.q1;
   const important = quadrantInfo.important;
   const urgent = quadrantInfo.urgent;
   const existing = findTask(String(data.get("id") || ""));
@@ -1167,7 +1173,6 @@ function renderProjectOptions() {
   dialogProject.value = validProjectIds.has(previousDialog) ? previousDialog : "";
   filter.value = filterTarget === "all" || validProjectIds.has(filterTarget) ? filterTarget : "all";
   preferredProjectId = "";
-  $("#quickTaskForm").elements.dueDate.value ||= state.selectedDate;
 }
 
 function renderDaily() {
@@ -1347,7 +1352,7 @@ function renderTodayTaskPicker() {
     }, {});
     const currentQuadrant = quadrants.some((item) => item.id === quadrantPicker.value)
       ? quadrantPicker.value
-      : allCandidates[0]?.quadrant || "q2";
+      : "q1";
 
     quadrantPicker.innerHTML = quadrants
       .map((item) => `<option value="${item.id}" ${item.id === currentQuadrant ? "selected" : ""}>${item.label}（${counts[item.id] || 0}）</option>`)
@@ -1650,9 +1655,9 @@ function openTaskDialog(taskId = "", defaults = {}) {
     id: "",
     title: "",
     projectId: defaults.projectId || state.projects[0]?.id || "",
-    quadrant: defaults.quadrant || "q2",
-    important: quadrantMeta[defaults.quadrant || "q2"].important,
-    urgent: quadrantMeta[defaults.quadrant || "q2"].urgent,
+    quadrant: defaults.quadrant || "q1",
+    important: quadrantMeta[defaults.quadrant || "q1"].important,
+    urgent: quadrantMeta[defaults.quadrant || "q1"].urgent,
     status: "未着手",
     priority: "A",
     startDate: state.selectedDate,
@@ -1695,8 +1700,8 @@ function closeTaskDialog() {
 
 function syncDialogBooleansFromQuadrant() {
   const form = $("#taskDialogForm");
-  const quadrant = form.elements.quadrant.value || "q2";
-  const meta = quadrantMeta[quadrant] || quadrantMeta.q2;
+  const quadrant = form.elements.quadrant.value || "q1";
+  const meta = quadrantMeta[quadrant] || quadrantMeta.q1;
   form.elements.important.checked = meta.important;
   form.elements.urgent.checked = meta.urgent;
 }

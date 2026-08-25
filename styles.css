@@ -489,8 +489,12 @@ main {
 }
 
 .quick-task {
-  grid-template-columns: minmax(180px, 1fr) minmax(130px, 0.7fr) 72px 150px auto auto auto;
+  grid-template-columns: minmax(220px, 1.15fr) minmax(150px, 0.75fr) minmax(190px, 0.85fr) auto;
   align-items: center;
+  padding: 10px;
+  background: #f8fafc;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
 }
 
 .quick-capture {
