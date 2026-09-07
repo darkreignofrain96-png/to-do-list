@@ -258,7 +258,7 @@ function handleDragEnd(event) {
   const card = event.target.closest("[data-task-id]");
   if (card) card.classList.remove("dragging");
   $$("#focusTaskList .task-card").forEach((item) => item.classList.remove("is-over"));
-  $("#focusTaskList")?.classList.remove("is-over");
+  $$("#focusTaskList [data-focus-group]").forEach((item) => item.classList.remove("is-over"));
   $$(".quadrant-column").forEach((column) => column.classList.remove("is-over"));
 }
 
@@ -273,8 +273,9 @@ function handleDragOver(event) {
   }
 
   if (isFocusTaskDrag(event)) {
-    const focusList = event.target.closest("#focusTaskList");
-    if (focusList) {
+    const focusList = event.target.closest("#focusTaskList [data-focus-group]");
+    const draggedTask = findTask(event.dataTransfer.getData("application/x-focus-task-id"));
+    if (focusList && draggedTask && focusTaskGroup(draggedTask) === focusList.dataset.focusGroup) {
       const targetCard = event.target.closest("#focusTaskList [data-task-id]");
       event.preventDefault();
       focusList.classList.add("is-over");
@@ -295,7 +296,7 @@ function handleDragLeave(event) {
     routineItem.classList.remove("is-over");
   }
 
-  const focusList = event.target.closest("#focusTaskList");
+  const focusList = event.target.closest("#focusTaskList [data-focus-group]");
   if (focusList && !focusList.contains(event.relatedTarget)) {
     focusList.classList.remove("is-over");
     $$("#focusTaskList .task-card").forEach((item) => item.classList.remove("is-over"));
@@ -309,12 +310,12 @@ function handleDragLeave(event) {
 function handleDrop(event) {
   const focusTaskId = event.dataTransfer.getData("application/x-focus-task-id");
   if (focusTaskId) {
-    const focusList = event.target.closest("#focusTaskList");
+    const focusList = event.target.closest("#focusTaskList [data-focus-group]");
     if (focusList) {
       const targetCard = event.target.closest("#focusTaskList [data-task-id]");
       event.preventDefault();
-      if (reorderFocusTaskByDrop(focusTaskId, targetCard, event.clientY)) {
-        saveAndRender("今日扱うタスクの順番を更新しました");
+      if (reorderFocusTaskByDrop(focusTaskId, targetCard, event.clientY, focusList.dataset.focusGroup)) {
+        saveAndRender(`${focusTaskGroupLabel(focusList.dataset.focusGroup)}の優先順を更新しました`);
       }
       focusList.classList.remove("is-over");
       $$("#focusTaskList .task-card").forEach((item) => item.classList.remove("is-over"));
@@ -374,10 +375,15 @@ function handleTaskPointerMove(event) {
   if (card) card.classList.add("dragging");
 
   const target = document.elementFromPoint(event.clientX, event.clientY);
-  const focusList = target?.closest("#focusTaskList");
+  const focusList = target?.closest("#focusTaskList [data-focus-group]");
   const focusTargetCard = target?.closest("#focusTaskList [data-task-id]");
-  $("#focusTaskList")?.classList.toggle("is-over", pointerTaskDrag.source === "focus" && Boolean(focusList));
-  $$("#focusTaskList .task-card").forEach((item) => item.classList.toggle("is-over", pointerTaskDrag.source === "focus" && item === focusTargetCard));
+  const draggedTask = findTask(pointerTaskDrag.id);
+  const canReorderFocus = pointerTaskDrag.source === "focus"
+    && Boolean(focusList)
+    && Boolean(draggedTask)
+    && focusTaskGroup(draggedTask) === focusList.dataset.focusGroup;
+  $$("#focusTaskList [data-focus-group]").forEach((item) => item.classList.toggle("is-over", canReorderFocus && item === focusList));
+  $$("#focusTaskList .task-card").forEach((item) => item.classList.toggle("is-over", canReorderFocus && item === focusTargetCard));
 
   const column = target?.closest("[data-quadrant]");
   $$(".quadrant-column").forEach((item) => item.classList.toggle("is-over", item === column));
@@ -392,10 +398,10 @@ function handleTaskPointerUp(event) {
 
   if (drag.active) {
     const target = document.elementFromPoint(event.clientX, event.clientY);
-    const focusList = target?.closest("#focusTaskList");
+    const focusList = target?.closest("#focusTaskList [data-focus-group]");
     const targetFocusCard = target?.closest("#focusTaskList [data-task-id]");
-    if (drag.source === "focus" && focusList && reorderFocusTaskByDrop(drag.id, targetFocusCard, event.clientY)) {
-      saveAndRender("今日扱うタスクの順番を更新しました");
+    if (drag.source === "focus" && focusList && reorderFocusTaskByDrop(drag.id, targetFocusCard, event.clientY, focusList.dataset.focusGroup)) {
+      saveAndRender(`${focusTaskGroupLabel(focusList.dataset.focusGroup)}の優先順を更新しました`);
       return;
     }
 
@@ -416,7 +422,7 @@ function cancelTaskPointerDrag() {
   $$("#quadrantBoard .task-card.dragging").forEach((card) => card.classList.remove("dragging"));
   $$("#focusTaskList .task-card.dragging").forEach((card) => card.classList.remove("dragging"));
   $$("#focusTaskList .task-card").forEach((card) => card.classList.remove("is-over"));
-  $("#focusTaskList")?.classList.remove("is-over");
+  $$("#focusTaskList [data-focus-group]").forEach((item) => item.classList.remove("is-over"));
   $$(".quadrant-column").forEach((column) => column.classList.remove("is-over"));
 }
 
@@ -464,17 +470,21 @@ function isFocusTaskDrag(event) {
   return Array.from(event.dataTransfer?.types || []).includes("application/x-focus-task-id");
 }
 
-function reorderFocusTaskByDrop(taskId, targetElement, clientY) {
+function reorderFocusTaskByDrop(taskId, targetElement, clientY, targetGroup) {
   const task = findTask(taskId);
-  if (!task || !isFocusTask(task, state.selectedDate)) return false;
+  const group = focusTaskGroup(task);
+  if (!task || !isFocusTask(task, state.selectedDate) || group !== targetGroup) return false;
 
-  const previousOrder = getFocusTasks().map((item) => item.id).join("|");
+  const groupTasks = getFocusTaskGroupTasks(group);
+  const previousOrder = groupTasks.map((item) => item.id).join("|");
   const targetId = targetElement?.dataset.taskId || "";
   if (targetId === taskId) return false;
 
-  const tasks = getFocusTasks().filter((item) => item.id !== taskId);
+  const tasks = groupTasks.filter((item) => item.id !== taskId);
   let insertIndex = tasks.length;
   if (targetId) {
+    const targetTask = findTask(targetId);
+    if (!targetTask || focusTaskGroup(targetTask) !== group) return false;
     const targetIndex = tasks.findIndex((item) => item.id === targetId);
     if (targetIndex >= 0) {
       const rect = targetElement.getBoundingClientRect();
@@ -483,7 +493,7 @@ function reorderFocusTaskByDrop(taskId, targetElement, clientY) {
   }
 
   tasks.splice(insertIndex, 0, task);
-  applyFocusTaskOrder(state.selectedDate, tasks);
+  applyFocusTaskGroupOrder(state.selectedDate, group, tasks);
   return previousOrder !== tasks.map((item) => item.id).join("|");
 }
 
@@ -1378,9 +1388,44 @@ function renderTodayTaskPicker() {
 function renderFocusTasks() {
   const root = $("#focusTaskList");
   const tasks = getFocusTasks();
-  root.innerHTML = tasks.length
-    ? tasks.map((task, index) => renderTaskCard(task, true, { focusIndex: index, focusCount: tasks.length })).join("")
-    : `<div class="empty">今日扱うタスクはありません</div>`;
+  if (!tasks.length) {
+    root.innerHTML = `<div class="empty">今日扱うタスクはありません</div>`;
+    return;
+  }
+
+  const groups = [
+    { id: "q1", label: "第1象限", text: "緊急・重要" },
+    { id: "q2", label: "第2象限", text: "重要・緊急ではない" },
+  ];
+  const otherTasks = getFocusTaskGroupTasks("other");
+  if (otherTasks.length) groups.push({ id: "other", label: "その他", text: "第3・第4象限" });
+
+  root.innerHTML = groups
+    .map((group) => {
+      const groupTasks = getFocusTaskGroupTasks(group.id);
+      return `
+        <section class="focus-task-group focus-task-group-${escapeAttr(group.id)}">
+          <div class="focus-task-group-head">
+            <div>
+              <span class="focus-task-group-label">${escapeHtml(group.label)}</span>
+              <h3>${escapeHtml(group.text)}</h3>
+            </div>
+            <span class="pill">${groupTasks.length}</span>
+          </div>
+          <div class="focus-task-list task-stack" data-focus-group="${escapeAttr(group.id)}">
+            ${groupTasks.length
+              ? groupTasks.map((task, index) => renderTaskCard(task, true, {
+                focusIndex: index,
+                focusCount: groupTasks.length,
+                focusPriority: index + 1,
+                focusGroup: group.id,
+              })).join("")
+              : `<div class="focus-group-empty">タスクはありません</div>`}
+          </div>
+        </section>
+      `;
+    })
+    .join("");
 }
 
 function renderQuadrants() {
@@ -1535,9 +1580,10 @@ function renderTaskCard(task, isFocusContext = false, options = {}) {
   const canMoveFocusTask = isFocusContext && options.focusCount > 1;
   const removeTitle = carriedOver ? "今日以降の持ち越しから外す" : "今日から外す";
   return `
-    <article class="task-card ${done ? "is-done" : ""}" draggable="true" data-task-id="${escapeAttr(task.id)}">
+    <article class="task-card ${isFocusContext ? "is-focus-card" : ""} ${done ? "is-done" : ""}" draggable="true" data-task-id="${escapeAttr(task.id)}">
       <div class="task-top">
         <input class="task-check" type="checkbox" data-task-toggle="${escapeAttr(task.id)}" ${done ? "checked" : ""} aria-label="完了" />
+        ${isFocusContext && options.focusPriority ? `<span class="focus-priority" aria-label="${escapeAttr(`${focusTaskGroupLabel(options.focusGroup)}内の優先順位 ${options.focusPriority}`)}">${options.focusPriority}</span>` : ""}
         <div>
           <div class="task-title">${escapeHtml(task.title)}</div>
           <div class="task-meta">
@@ -1605,14 +1651,17 @@ function removeTaskFromToday(taskId) {
 }
 
 function moveFocusTask(taskId, direction) {
-  const tasks = getFocusTasks();
+  const task = findTask(taskId);
+  if (!task) return;
+  const group = focusTaskGroup(task);
+  const tasks = getFocusTaskGroupTasks(group);
   const index = tasks.findIndex((task) => task.id === taskId);
   const nextIndex = index + direction;
   if (index < 0 || nextIndex < 0 || nextIndex >= tasks.length) return;
 
   [tasks[index], tasks[nextIndex]] = [tasks[nextIndex], tasks[index]];
-  applyFocusTaskOrder(state.selectedDate, tasks);
-  saveAndRender("今日扱うタスクの順番を更新しました");
+  applyFocusTaskGroupOrder(state.selectedDate, group, tasks);
+  saveAndRender(`${focusTaskGroupLabel(group)}の優先順を更新しました`);
 }
 
 function toggleTaskStatus(taskId) {
@@ -1715,6 +1764,20 @@ function getFocusTasks(date = state.selectedDate) {
   return state.tasks
     .filter((task) => isFocusTask(task, date))
     .sort((a, b) => sortFocusTasks(a, b, date));
+}
+
+function focusTaskGroup(task) {
+  return ["q1", "q2"].includes(task?.quadrant) ? task.quadrant : "other";
+}
+
+function focusTaskGroupLabel(group) {
+  if (group === "q1") return "第1象限";
+  if (group === "q2") return "第2象限";
+  return "その他";
+}
+
+function getFocusTaskGroupTasks(group, date = state.selectedDate) {
+  return getFocusTasks(date).filter((task) => focusTaskGroup(task) === group);
 }
 
 function isFocusTask(task, date) {
@@ -1917,6 +1980,14 @@ function applyFocusTaskOrder(date, orderedTasks) {
   state.focusTaskOrders[normalizedDate] = Object.fromEntries(
     orderedTasks.map((task, index) => [task.id, index]),
   );
+}
+
+function applyFocusTaskGroupOrder(date, group, orderedGroupTasks) {
+  const allTasks = getFocusTasks(date);
+  const groupTaskIds = new Set(allTasks.filter((task) => focusTaskGroup(task) === group).map((task) => task.id));
+  let groupIndex = 0;
+  const nextOrder = allTasks.map((task) => (groupTaskIds.has(task.id) ? orderedGroupTasks[groupIndex++] : task));
+  applyFocusTaskOrder(date, nextOrder);
 }
 
 function applyTaskOrder(orderedTasks) {
