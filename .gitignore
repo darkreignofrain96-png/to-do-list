@@ -1,0 +1,36 @@
+# Local server / runtime files
+.server.pid
+
+# Local environment
+.env
+.env.*
+!.env.example
+.vercel/
+dist/
+SYNC-STATUS.md
+
+# Dependencies and package managers
+node_modules/
+package-lock.json
+yarn.lock
+pnpm-lock.yaml
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# OS / editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Local data exports
+exports/
+downloads/
+*.xlsx
+*.xls
+*.csv
+*.tsv

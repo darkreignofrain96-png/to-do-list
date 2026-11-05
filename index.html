@@ -4,10 +4,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>To do List | 日課・四象限・ガント</title>
-    <link rel="stylesheet" href="styles.css?v=20260907-1" />
+    <link rel="stylesheet" href="styles.css?v=20260921-2" />
     <script defer src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-    <script defer src="app.js?v=20260907-1"></script>
+    <script defer src="app.js?v=20261104-2"></script>
+    <script defer src="site-tools.js?v=20261104-2"></script>
   </head>
   <body>
     <div class="app-shell">
@@ -25,7 +26,7 @@
         <div class="topbar-controls">
           <label class="date-picker">
             <span>日付</span>
-            <input id="selectedDate" type="date" />
+            <input id="selectedDate" type="date" aria-label="日付" />
           </label>
           <button class="ghost-btn" type="button" data-action="today" title="今日へ移動">
             <i data-lucide="calendar-days"></i>
@@ -34,7 +35,7 @@
         </div>
 
         <div class="topbar-actions">
-          <span id="saveStatus" class="save-status">保存済み</span>
+          <span id="saveStatus" class="save-status" role="status" aria-live="polite">端末に保存</span>
           <button
             id="settingsToggle"
             class="icon-btn"
@@ -93,7 +94,6 @@
             <section class="focus-band">
               <div class="section-heading">
                 <div>
-                  <p class="eyebrow">Daily Focus</p>
                   <h2 id="todayTitle">今日の実行</h2>
                 </div>
                 <div class="today-heading-meta">
@@ -105,7 +105,7 @@
               <div class="today-goal-grid">
                 <label class="field monthly-goal-field">
                   <span>今月の目標 <strong id="monthlyGoalMonth"></strong></span>
-                  <textarea id="monthlyGoal" rows="2" placeholder="今月、達成したいこと"></textarea>
+                  <textarea id="monthlyGoal" rows="1" placeholder="今月、達成したいこと"></textarea>
                 </label>
                 <label class="field today-main-goal-field">
                   <span>今日の最重要目標</span>
@@ -114,52 +114,32 @@
               </div>
             </section>
 
+            <section id="executionPanel" class="execution-panel" aria-label="今やる1件"></section>
+
             <section class="metrics-row" aria-label="今日の状態">
               <div class="metric">
-                <span>未完了</span>
+                <span>今日の残り</span>
                 <strong id="metricOpen">0</strong>
               </div>
               <div class="metric">
-                <span>今日まで</span>
+                <span>今日完了</span>
                 <strong id="metricDue">0</strong>
               </div>
               <div class="metric">
-                <span>第2象限</span>
+                <span>残りの見積時間</span>
                 <strong id="metricQ2">0</strong>
               </div>
               <div class="metric">
                 <span>日課</span>
                 <strong id="metricRoutine">0%</strong>
               </div>
+              <div class="daily-progress"><progress id="dailyProgress" max="100" value="0" aria-label="今日のタスク達成率"></progress><span id="workloadNote"></span></div>
             </section>
 
             <section class="work-split">
-              <div class="tool-panel">
-                <div class="section-heading tight">
-                  <div>
-                    <p class="eyebrow">Routine</p>
-                    <h2>毎日のルーチン</h2>
-                  </div>
-                  <button class="icon-only" type="button" data-action="toggle-routine-form" title="日課を追加">
-                    <i data-lucide="plus"></i>
-                  </button>
-                </div>
-                <form id="routineForm" class="inline-form is-collapsed">
-                  <input name="title" type="text" placeholder="日課を追加" required />
-                  <input name="area" type="text" placeholder="領域" />
-                  <input name="minutes" type="number" min="0" step="5" placeholder="分" />
-                  <button class="primary-btn compact" type="submit">
-                    <i data-lucide="plus"></i>
-                    <span>追加</span>
-                  </button>
-                </form>
-                <div id="routineList" class="routine-list"></div>
-              </div>
-
               <div class="tool-panel focus-tasks-panel">
                 <div class="section-heading tight">
                   <div>
-                    <p class="eyebrow">Focus Tasks</p>
                     <h2>今日扱うタスク</h2>
                   </div>
                   <button class="icon-only" type="button" data-action="new-task" title="詳細を入力してタスクを追加">
@@ -167,9 +147,13 @@
                   </button>
                 </div>
 
+                <div class="entry-modes" role="group" aria-label="今日のタスクの追加方法">
+                  <button type="button" class="is-active" data-action="entry-mode" data-id="new" aria-pressed="true">新しく書く</button>
+                  <button type="button" data-action="entry-mode" data-id="existing" aria-pressed="false">四象限から選ぶ</button>
+                </div>
                 <form id="quickTaskForm" class="quick-task">
                   <label class="visually-hidden" for="quickTaskTitle">今日のタスク</label>
-                  <input id="quickTaskTitle" name="title" type="text" placeholder="今日のタスクを入力" autocomplete="off" required />
+                  <input id="quickTaskTitle" name="title" type="text" placeholder="例：企画書の見出しを3つ書く" autocomplete="off" required />
                   <select name="projectId" aria-label="目的 / プロジェクト"></select>
                   <select name="quadrant" aria-label="四象限">
                     <option value="q1" selected>第1象限 緊急・重要</option>
@@ -177,14 +161,24 @@
                     <option value="q3">第3象限 緊急・重要ではない</option>
                     <option value="q4">第4象限 緊急でも重要でもない</option>
                   </select>
+                  <select name="estimateMinutes" aria-label="見積時間">
+                    <option value="0">時間未定</option>
+                    <option value="5">5分</option>
+                    <option value="15">15分</option>
+                    <option value="30" selected>30分</option>
+                    <option value="60">1時間</option>
+                    <option value="90">1時間30分</option>
+                    <option value="120">2時間</option>
+                  </select>
                   <button class="primary-btn compact" type="submit">
                     <i data-lucide="calendar-plus"></i>
                     <span>今日に追加</span>
                   </button>
                 </form>
 
-                <form id="todayTaskPickerForm" class="today-picker-form">
-                  <span class="today-picker-label">四象限から追加</span>
+                <form id="todayTaskPickerForm" class="today-picker-form" hidden>
+                  <label class="visually-hidden" for="todayTaskSearch">四象限のタスクを検索</label>
+                  <input id="todayTaskSearch" type="search" placeholder="タスクを検索" autocomplete="off" />
                   <select id="todayQuadrantPicker" name="quadrant" aria-label="四象限を選ぶ">
                     <option value="q1">第1象限 緊急・重要</option>
                     <option value="q2">第2象限 重要・緊急ではない</option>
@@ -199,49 +193,56 @@
                 </form>
 
                 <div id="focusTaskList" class="task-stack"></div>
+                <details id="completedTasks" class="disclosure completed-tasks">
+                  <summary><i data-lucide="circle-check"></i><span id="completedSummary">今日完了したタスク</span></summary>
+                  <div id="completedTaskList" class="task-stack"></div>
+                </details>
+              </div>
+              <div class="tool-panel routines-panel">
+                <div class="section-heading tight">
+                  <h2>毎日のルーチン</h2>
+                  <button class="icon-only" type="button" data-action="toggle-routine-form" title="日課を追加" aria-label="日課を追加"><i data-lucide="plus"></i></button>
+                </div>
+                <form id="routineForm" class="inline-form is-collapsed">
+                  <input name="title" type="text" placeholder="日課を追加" aria-label="日課" required />
+                  <input name="area" type="text" placeholder="領域" aria-label="領域" />
+                  <input name="minutes" type="number" min="0" step="1" placeholder="分" aria-label="見積分" />
+                  <button class="primary-btn compact" type="submit"><i data-lucide="plus"></i><span>追加</span></button>
+                </form>
+                <div id="routineList" class="routine-list"></div>
               </div>
             </section>
 
-            <section class="tool-panel daily-review-panel">
-              <div class="section-heading tight">
-                <div>
-                  <p class="eyebrow">Daily Review</p>
-                  <h2>今日の振り返り</h2>
-                </div>
-              </div>
+            <details class="tool-panel daily-review-panel disclosure">
+              <summary><i data-lucide="notebook-pen"></i><span>今日の振り返り</span></summary>
               <div class="daily-review-grid">
                 <label class="field">
                   <span>できたこと</span>
-                  <textarea id="reviewDone" rows="3"></textarea>
+                  <textarea id="reviewDone" rows="3" placeholder="前進したこと、続けられたこと"></textarea>
                 </label>
                 <label class="field">
                   <span>計画との差</span>
-                  <textarea id="reviewGap" rows="3"></textarea>
+                  <textarea id="reviewGap" rows="3" placeholder="進まなかった理由は？"></textarea>
                 </label>
                 <label class="field">
                   <span>明日への改善</span>
-                  <textarea id="reviewNext" rows="3"></textarea>
+                  <textarea id="reviewNext" rows="3" placeholder="明日の最初の一歩"></textarea>
                 </label>
               </div>
-            </section>
+            </details>
 
-            <section class="tool-panel">
-              <div class="section-heading tight">
-                <div>
-                  <p class="eyebrow">Routine Streak</p>
-                  <h2>日課の継続状況</h2>
-                </div>
+            <details class="tool-panel disclosure">
+              <summary><i data-lucide="chart-no-axes-combined"></i><span>日課の継続状況</span>
                 <span id="routineProgressSummary" class="pill">0日</span>
-              </div>
+              </summary>
               <div id="routineProgressTable"></div>
-            </section>
+            </details>
           </div>
         </section>
 
         <section id="quadrantsView" class="view" aria-labelledby="quadrantsTitle">
           <div class="section-heading page-heading">
             <div>
-              <p class="eyebrow">Priority Matrix</p>
               <h2 id="quadrantsTitle">四象限 To do</h2>
             </div>
             <div class="toolbar">
@@ -270,13 +271,23 @@
               <span>追加</span>
             </button>
           </form>
+          <div class="matrix-filters">
+            <label class="search-field"><i data-lucide="search"></i><input id="taskSearch" type="search" placeholder="タスク・目的を検索" aria-label="タスク・目的を検索" /></label>
+            <select id="taskStatusFilter" aria-label="タスクを絞り込む">
+              <option value="all">すべての状態</option>
+              <option value="未着手">未着手</option>
+              <option value="進行中">進行中</option>
+              <option value="保留">保留</option>
+              <option value="overdue">期限超過</option>
+              <option value="today">今日の予定</option>
+            </select>
+          </div>
           <div id="quadrantBoard" class="quadrant-board"></div>
         </section>
 
         <section id="ganttView" class="view" aria-labelledby="ganttTitle">
           <div class="section-heading page-heading">
             <div>
-              <p class="eyebrow">Project Timeline</p>
               <h2 id="ganttTitle">目的別ガント</h2>
             </div>
             <div class="toolbar">
@@ -306,6 +317,18 @@
     </div>
 
     <input id="spreadsheetInput" class="visually-hidden" type="file" accept=".xlsx,.xls,.xml,.json" />
+    <div id="actionNotice" class="action-notice" hidden>
+      <span id="actionNoticeText" role="status" aria-live="polite"></span>
+      <button class="ghost-btn compact" type="button" data-action="undo" hidden><i data-lucide="undo-2"></i><span>取り消す</span></button>
+      <button class="icon-only" type="button" data-action="dismiss-notice" title="通知を閉じる" aria-label="通知を閉じる"><i data-lucide="x"></i></button>
+    </div>
+
+    <dialog id="executionDialog" class="settings-dialog execution-dialog" aria-labelledby="executionDialogTitle">
+      <div class="execution-dialog-body">
+        <div class="dialog-head"><h2 id="executionDialogTitle">今やる1件</h2><button class="icon-only" type="button" data-action="close-execution" title="一覧へ戻る" aria-label="一覧へ戻る"><i data-lucide="minimize-2"></i></button></div>
+        <div id="executionDialogContent"></div>
+      </div>
+    </dialog>
 
     <dialog id="routineDialog" class="settings-dialog">
       <form id="routineDialogForm" method="dialog">
@@ -332,7 +355,7 @@
           </label>
           <label class="field">
             <span>見積分</span>
-            <input name="minutes" type="number" min="0" step="5" />
+            <input name="minutes" type="number" min="0" step="1" />
           </label>
         </div>
 
@@ -432,6 +455,11 @@
         </div>
 
         <label class="field stretch">
+          <span>次の一歩</span>
+          <input name="nextAction" type="text" placeholder="まず何から始める？" />
+        </label>
+
+        <label class="field stretch">
           <span>メモ</span>
           <textarea name="notes" rows="4"></textarea>
         </label>
@@ -469,13 +497,18 @@
           <input name="url" type="url" placeholder="https://script.google.com/macros/s/.../exec" />
         </label>
 
+        <label class="field stretch">
+          <span>保存先スプレッドシートID</span>
+          <input name="spreadsheetId" type="text" autocomplete="off" />
+        </label>
+
         <label class="toggle settings-toggle">
           <input name="autoSync" type="checkbox" />
           <span>変更時に自動でGASへ保存</span>
         </label>
 
         <div class="settings-note">
-          Vercelでは空欄のままでOKです。Vercelの環境変数 `GAS_WEB_APP_URL` にApps ScriptのWebアプリURLを設定すると、同じドメインのAPI経由で保存・読込します。ローカル利用やGitHub Pages利用ではURLをここに貼り付けます。
+          Vercelでは環境変数 GAS_WEB_APP_URL と GAS_SPREADSHEET_ID を使用します。ローカル利用ではWebアプリURLと保存先IDが必要です。
         </div>
 
         <div class="dialog-actions">

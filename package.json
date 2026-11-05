@@ -2,9 +2,14 @@
   "name": "todo-list-tool",
   "version": "1.0.0",
   "private": true,
+  "engines": {
+    "node": "22.x"
+  },
   "description": "Daily routines, Eisenhower matrix tasks, focus tasks, and Gantt chart in a browser-based To do tool.",
   "scripts": {
     "start": "python -m http.server 8765",
-    "check": "node --check app.js && node --check api/gas.js"
+    "check": "node --check app.js && node --check site-tools.js && node --check api/gas.js && node --check scripts/build.cjs",
+    "test": "node --test tests/*.test.cjs",
+    "build": "npm run check && npm test && node scripts/build.cjs"
   }
 }

@@ -1,0 +1,14 @@
+.git/
+.env
+.env.*
+.vercel/
+dist/
+node_modules/
+exports/
+downloads/
+SYNC-STATUS.md
+*.xlsx
+*.xls
+*.csv
+*.tsv
+*.log

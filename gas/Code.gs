@@ -1,17 +1,19 @@
 const APP_NAME = 'To do List';
 const APP_STATE_SHEET = 'AppState';
 const SHEET_NAMES = ['Tasks', 'FocusTasks', 'Routines', 'RoutineLog', 'RoutineProgress', 'Projects', 'DailyReview', 'MonthlyGoals'];
+const SYNC_PROTOCOL = 2;
+const STATE_CHUNK_SIZE = 40000;
 
 function doGet(e) {
   const action = (e.parameter.action || 'ping').toLowerCase();
   const callback = e.parameter.callback || '';
 
   try {
-    if (action === 'load') return respond_({ ok: true, ...loadData_() }, callback);
+    if (action === 'load') return respond_({ ok: true, ...withSyncLock_(loadData_) }, callback);
     if (action === 'ping') return respond_(ping_(), callback);
     return respond_({ ok: false, error: 'Unknown action: ' + action }, callback);
   } catch (error) {
-    return respond_({ ok: false, error: String(error && error.message ? error.message : error) }, callback);
+    return respond_(errorResult_(error), callback);
   }
 }
 
@@ -22,15 +24,9 @@ function doPost(e) {
       throw new Error('Unsupported action.');
     }
 
-    saveData_(payload);
-    return respond_({
-      ok: true,
-      savedAt: new Date().toISOString(),
-      spreadsheetId: getSpreadsheet_().getId(),
-      spreadsheetName: getSpreadsheet_().getName(),
-    });
+    return respond_({ ok: true, ...saveData_(payload) });
   } catch (error) {
-    return respond_({ ok: false, error: String(error && error.message ? error.message : error) });
+    return respond_(errorResult_(error));
   }
 }
 
@@ -43,25 +39,159 @@ function ping_() {
     spreadsheetName: spreadsheet.getName(),
     spreadsheetUrl: spreadsheet.getUrl(),
     checkedAt: new Date().toISOString(),
+    syncProtocol: SYNC_PROTOCOL,
+    atomicWrites: typeof Sheets !== 'undefined',
   };
 }
 
 function saveData_(payload) {
-  const spreadsheet = getSpreadsheet_();
-  const sheets = payload.sheets || {};
-  sheets.RoutineProgress = hasDataRows_(sheets.RoutineProgress)
-    ? sheets.RoutineProgress
-    : buildRoutineProgressSheet_(payload);
-
-  SHEET_NAMES.forEach((name) => {
-    writeSheet_(spreadsheet, name, sheets[name] || [[]]);
-  });
-
-  writeAppState_(spreadsheet, payload.state || {}, payload.savedAt || new Date().toISOString());
+  return withSyncLock_(() => saveDataLocked_(payload));
 }
 
-function hasDataRows_(rows) {
-  return Array.isArray(rows) && rows.length > 1 && Array.isArray(rows[0]) && rows[0].length;
+function syncError_(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  throw error;
+}
+
+function errorResult_(error) {
+  return { ok: false, code: error.code || 'GAS_ERROR', error: String(error && error.message ? error.message : error) };
+}
+
+function withSyncLock_(action) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) syncError_('BUSY', 'Another update is in progress. Read again before retrying.');
+  try { return action(); } finally { lock.releaseLock(); }
+}
+
+function saveDataLocked_(payload) {
+  const spreadsheet = getSpreadsheet_();
+  if (payload.syncProtocol !== SYNC_PROTOCOL) syncError_('UPGRADE_REQUIRED', 'Update the app before saving.');
+  if (payload.spreadsheetId !== spreadsheet.getId()) syncError_('WRONG_SPREADSHEET', 'The configured spreadsheet does not match the requested destination.');
+  if (typeof Sheets === 'undefined') syncError_('SETUP_REQUIRED', 'Enable the Advanced Google Sheets service before saving.');
+  if (typeof payload.baseRevision !== 'string' || !payload.baseRevision) syncError_('BASE_REQUIRED', 'Load this spreadsheet before saving.');
+  const current = loadData_();
+  if (payload.baseRevision !== current.revision) syncError_('CONFLICT', 'The spreadsheet changed. No data was written. Load and reconcile changes first.');
+  validatePayload_(payload);
+
+  const sheets = { ...payload.sheets };
+  sheets.RoutineProgress = buildRoutineProgressSheet_(payload);
+  const savedAt = payload.savedAt;
+  const tables = { ...sheets, [APP_STATE_SHEET]: appStateRows_(payload.state, savedAt, payload.operationId) };
+  // One atomic API request keeps the projections and canonical state together.
+  Sheets.Spreadsheets.batchUpdate({ requests: buildWriteRequests_(spreadsheet, tables) }, spreadsheet.getId());
+  return {
+    savedAt, operationId: payload.operationId,
+    spreadsheetId: spreadsheet.getId(), spreadsheetName: spreadsheet.getName(),
+    syncProtocol: SYNC_PROTOCOL, atomicWrites: true,
+    revision: dataRevision_({ state: payload.state, savedAt }, sheets),
+  };
+}
+
+function validatePayload_(payload) {
+  if (!payload.state || typeof payload.state !== 'object' || Array.isArray(payload.state)) syncError_('INVALID_PAYLOAD', 'Complete state is required.');
+  ['tasks', 'projects', 'routines'].forEach((key) => {
+    if (!Array.isArray(payload.state[key])) syncError_('INVALID_PAYLOAD', 'Missing state array: ' + key);
+    const ids = payload.state[key].map((item) => item && item.id);
+    if (ids.some((id) => typeof id !== 'string' || !id) || new Set(ids).size !== ids.length) syncError_('INVALID_PAYLOAD', 'Missing or duplicate IDs: ' + key);
+  });
+  ['routineLog', 'focusTaskOrders', 'monthlyGoals', 'dailyReviews'].forEach((key) => {
+    if (!payload.state[key] || typeof payload.state[key] !== 'object' || Array.isArray(payload.state[key])) syncError_('INVALID_PAYLOAD', 'Missing state object: ' + key);
+  });
+  if (!payload.operationId || typeof payload.operationId !== 'string' || payload.operationId.length > 128) syncError_('INVALID_PAYLOAD', 'Operation ID is required.');
+  if (typeof payload.savedAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T/.test(payload.savedAt) || isNaN(Date.parse(payload.savedAt))) syncError_('INVALID_PAYLOAD', 'Valid savedAt is required.');
+  SHEET_NAMES.forEach((name) => {
+    const rows = payload.sheets && payload.sheets[name];
+    if (!Array.isArray(rows) || !rows.length || !Array.isArray(rows[0]) || !rows[0].length || rows.some((row) => !Array.isArray(row))) {
+      syncError_('INVALID_PAYLOAD', 'Missing table: ' + name);
+    }
+  });
+  const taskRows = payload.sheets.Tasks.slice(1).filter((row) => row[0]);
+  const tasks = payload.state.tasks;
+  if (taskRows.length !== tasks.length || new Set(taskRows.map((row) => row[0])).size !== tasks.length || taskRows.some((row) => !tasks.some((task) => task.id === row[0] && task.title === row[1] && task.status === row[7]))) {
+    syncError_('INVALID_PAYLOAD', 'Tasks and AppState do not agree.');
+  }
+}
+
+function digest_(text) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, text, Utilities.Charset.UTF_8)
+    .map((byte) => ('0' + ((byte + 256) % 256).toString(16)).slice(-2)).join('');
+}
+
+function canonical_(value) {
+  if (Array.isArray(value)) return value.map(canonical_);
+  if (value && Object.prototype.toString.call(value) === '[object Object]') {
+    const next = {};
+    Object.keys(value).sort().forEach((key) => { next[key] = canonical_(value[key]); });
+    return next;
+  }
+  return value;
+}
+
+function compactRows_(rows) {
+  const next = rows.map((row) => {
+    const cells = row.slice();
+    while (cells.length && (cells[cells.length - 1] === '' || cells[cells.length - 1] == null)) cells.pop();
+    return cells;
+  });
+  while (next.length && !next[next.length - 1].length) next.pop();
+  return next;
+}
+
+function dataRevision_(appState, sheets) {
+  const tables = {};
+  SHEET_NAMES.forEach((name) => { tables[name] = compactRows_(sheets[name] || []); });
+  return digest_(JSON.stringify(canonical_({ state: appState ? appState.state : null, savedAt: appState ? appState.savedAt : '', sheets: tables })));
+}
+
+function appStateRows_(state, savedAt, operationId) {
+  const json = JSON.stringify(state);
+  const chunks = [];
+  for (let start = 0; start < json.length;) {
+    let end = Math.min(start + STATE_CHUNK_SIZE, json.length);
+    const last = json.charCodeAt(end - 1);
+    if (end < json.length && last >= 0xd800 && last <= 0xdbff) end -= 1;
+    chunks.push(json.slice(start, end));
+    start = end;
+  }
+  const chunked = chunks.length > 1;
+  return [
+    ['Key', 'Value'], ['App', APP_NAME], ['Saved At', savedAt],
+    ['State JSON', chunked ? '' : json],
+    ['State Format', chunked ? 'chunked-json-v1' : 'json'],
+    ['Chunk Count', chunked ? chunks.length : 0], ['State SHA256', digest_(json)],
+    ['Operation ID', operationId],
+    ...(chunked ? chunks.map((chunk, index) => ['State Chunk ' + (index + 1), chunk]) : []),
+  ];
+}
+
+function buildWriteRequests_(spreadsheet, tables) {
+  const requests = [];
+  let nextSheetId = Math.max(0, ...spreadsheet.getSheets().map((sheet) => sheet.getSheetId())) + 1;
+  [...SHEET_NAMES, APP_STATE_SHEET].forEach((name) => {
+    const rows = normalizeRows_(tables[name]);
+    const sheet = spreadsheet.getSheetByName(name);
+    const sheetId = sheet ? sheet.getSheetId() : nextSheetId++;
+    const rowCount = Math.max(rows.length, sheet ? sheet.getMaxRows() : 100);
+    const columnCount = Math.max(rows[0].length, sheet ? sheet.getMaxColumns() : 2);
+    const properties = { sheetId, gridProperties: { rowCount, columnCount, frozenRowCount: 1 } };
+    if (sheet) requests.push({ updateSheetProperties: { properties, fields: 'gridProperties.rowCount,gridProperties.columnCount,gridProperties.frozenRowCount' } });
+    else requests.push({ addSheet: { properties: { ...properties, title: name } } });
+    requests.push({ updateCells: {
+      range: { sheetId, startRowIndex: 0, startColumnIndex: 0, endRowIndex: Math.max(rows.length, sheet ? sheet.getLastRow() : 0), endColumnIndex: Math.max(rows[0].length, sheet ? sheet.getLastColumn() : 0) },
+      rows: rows.map((row) => ({ values: row.map((value) => ({ userEnteredValue: cellValue_(value) })) })),
+      fields: 'userEnteredValue',
+    } });
+  });
+  return requests;
+}
+
+function cellValue_(value) {
+  if (typeof value === 'boolean') return { boolValue: value };
+  if (typeof value === 'number' && isFinite(value)) return { numberValue: value };
+  const text = String(value == null ? '' : value);
+  if (text.length > 50000) syncError_('CELL_TOO_LARGE', 'A table cell exceeds 50000 characters. No data was written.');
+  return { stringValue: text };
 }
 
 function buildRoutineProgressSheet_(payload) {
@@ -234,35 +364,11 @@ function loadData_() {
     spreadsheetId: spreadsheet.getId(),
     spreadsheetName: spreadsheet.getName(),
     loadedAt: new Date().toISOString(),
+    syncProtocol: SYNC_PROTOCOL,
+    atomicWrites: typeof Sheets !== 'undefined',
+    revision: dataRevision_(appState, sheets),
+    operationId: appState ? appState.operationId : '',
   };
-}
-
-function writeSheet_(spreadsheet, name, rows) {
-  const sheet = getOrCreateSheet_(spreadsheet, name);
-  sheet.clearContents();
-
-  if (!rows || !rows.length || !rows[0].length) {
-    sheet.getRange(1, 1).setValue('');
-    return;
-  }
-
-  const normalized = normalizeRows_(rows);
-  sheet.getRange(1, 1, normalized.length, normalized[0].length).setValues(normalized);
-  sheet.setFrozenRows(1);
-  sheet.autoResizeColumns(1, normalized[0].length);
-}
-
-function writeAppState_(spreadsheet, state, savedAt) {
-  const sheet = getOrCreateSheet_(spreadsheet, APP_STATE_SHEET);
-  sheet.clearContents();
-  sheet.getRange(1, 1, 4, 2).setValues([
-    ['Key', 'Value'],
-    ['App', APP_NAME],
-    ['Saved At', savedAt],
-    ['State JSON', JSON.stringify(state || {})],
-  ]);
-  sheet.setFrozenRows(1);
-  sheet.autoResizeColumns(1, 2);
 }
 
 function readAppState_(spreadsheet) {
@@ -270,12 +376,28 @@ function readAppState_(spreadsheet) {
   if (!sheet) return null;
 
   const values = sheet.getDataRange().getValues();
-  const stateRow = values.find((row) => row[0] === 'State JSON');
-  if (!stateRow || !stateRow[1]) return null;
-  const savedAtRow = values.find((row) => row[0] === 'Saved At');
+  const fields = Object.fromEntries(values);
+  let json = String(fields['State JSON'] || '');
+  if (fields['State Format'] === 'chunked-json-v1') {
+    const count = Number(fields['Chunk Count']);
+    if (!Number.isInteger(count) || count < 1 || count > 1000) syncError_('CORRUPT_STATE', 'Invalid state chunk count.');
+    const chunks = [];
+    for (let index = 1; index <= count; index += 1) {
+      const chunk = fields['State Chunk ' + index];
+      if (typeof chunk !== 'string' || !chunk) syncError_('CORRUPT_STATE', 'A state chunk is missing.');
+      chunks.push(chunk);
+    }
+    json = chunks.join('');
+  }
+  if (!json) return null;
+  if (fields['State SHA256'] && fields['State SHA256'] !== digest_(json)) syncError_('CORRUPT_STATE', 'The state checksum does not match.');
+  const state = JSON.parse(json);
+  if (!state || Array.isArray(state) || ['tasks', 'projects', 'routines'].some((key) => !Array.isArray(state[key]))) {
+    syncError_('CORRUPT_STATE', 'AppState is incomplete. Refusing to replace it with defaults.');
+  }
   return {
-    state: JSON.parse(String(stateRow[1])),
-    savedAt: savedAtRow && savedAtRow[1] ? String(savedAtRow[1]) : '',
+    state, savedAt: String(fields['Saved At'] || ''),
+    operationId: String(fields['Operation ID'] || ''),
   };
 }
 
@@ -291,18 +413,8 @@ function getSpreadsheet_() {
   if (storedId) return SpreadsheetApp.openById(storedId);
 
   const active = SpreadsheetApp.getActiveSpreadsheet();
-  if (active) {
-    props.setProperty('SPREADSHEET_ID', active.getId());
-    return active;
-  }
-
-  const created = SpreadsheetApp.create(APP_NAME + ' データ');
-  props.setProperty('SPREADSHEET_ID', created.getId());
-  return created;
-}
-
-function getOrCreateSheet_(spreadsheet, name) {
-  return spreadsheet.getSheetByName(name) || spreadsheet.insertSheet(name);
+  if (active) return active;
+  syncError_('SETUP_REQUIRED', 'Set SPREADSHEET_ID to the existing spreadsheet. Automatic creation is disabled.');
 }
 
 function normalizeRows_(rows) {

@@ -3,6 +3,8 @@ const GAS_CONFIG_KEY = "ux-todo-list-tool-gas-v1";
 const UI_CONFIG_KEY = "ux-todo-list-tool-ui-v1";
 const XLSX_DATE_OFFSET = 25569;
 const VERCEL_GAS_ENDPOINT = "/api/gas";
+const GAS_BASE_KEY = "ux-todo-list-tool-sync-base-v2";
+const GAS_LOCAL_BACKUP_KEY = "ux-todo-list-tool-before-cloud-load-v2";
 
 const quadrantMeta = {
   q1: {
@@ -49,6 +51,15 @@ let gasSaveQueued = false;
 let preferredProjectId = "";
 let gasProxyAvailable = false;
 let pointerTaskDrag = null;
+let undoAction = null;
+let noticeTimer = null;
+let calendarDate = todayISO();
+let draggedFocusTaskId = "";
+let initialSyncReady = Promise.resolve();
+let gasBaseline = loadGasBaseline();
+let gasSyncBlocked = false;
+let gasLoadInFlight = false;
+let gasProxySpreadsheetId = "";
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
@@ -58,8 +69,11 @@ init();
 function init() {
   bindEvents();
   render();
+  $("#saveStatus").textContent = hasStoredState ? "端末に保存済み" : "入力すると自動保存";
   updateStickyOffsets();
-  initializeAutomaticSync();
+  initialSyncReady = initializeAutomaticSync();
+  setInterval(checkDateRollover, 60000);
+  setInterval(refreshGasIfIdle, 60000);
 }
 
 function bindEvents() {
@@ -79,6 +93,12 @@ function bindEvents() {
   $("#quickCaptureForm").addEventListener("submit", handleQuickCapture);
   $("#todayTaskPickerForm").addEventListener("submit", handleTodayTaskPick);
   $("#todayQuadrantPicker").addEventListener("change", renderTodayTaskPicker);
+  $("#todayTaskSearch").addEventListener("input", renderTodayTaskPicker);
+  $("#todayTaskPicker").addEventListener("change", () => {
+    $("#todayTaskPickerForm button[type='submit']").disabled = !$("#todayTaskPicker").value;
+  });
+  $("#taskSearch").addEventListener("input", renderQuadrants);
+  $("#taskStatusFilter").addEventListener("change", renderQuadrants);
   $("#routineForm").addEventListener("submit", handleRoutineSubmit);
   $("#routineDialogForm").addEventListener("submit", handleRoutineDialogSubmit);
   $("#projectForm").addEventListener("submit", handleProjectSubmit);
@@ -92,6 +112,9 @@ function bindEvents() {
     $("#taskDialogForm").elements.progressOutput.value = `${event.target.value}%`;
   });
   $("#taskDialogForm").elements.quadrant.addEventListener("change", syncDialogBooleansFromQuadrant);
+  ["startDate", "dueDate"].forEach((name) => {
+    $("#taskDialogForm").elements[name].addEventListener("input", () => $("#taskDialogForm").elements.dueDate.setCustomValidity(""));
+  });
   $("#taskDialogForm").elements.important.addEventListener("change", syncDialogQuadrantFromBooleans);
   $("#taskDialogForm").elements.urgent.addEventListener("change", syncDialogQuadrantFromBooleans);
 
@@ -109,6 +132,22 @@ function bindEvents() {
   });
 
   document.addEventListener("click", handleDocumentClick);
+  document.addEventListener("input", (event) => {
+    const input = event.target.closest("[data-next-action]");
+    if (!input) return;
+    const task = findTask(input.dataset.nextAction);
+    if (task) {
+      task.nextAction = input.value;
+      scheduleSave();
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && (event.isComposing || event.keyCode === 229)) event.preventDefault();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) flushPendingSave();
+    else { checkDateRollover(); refreshGasIfIdle(); }
+  });
   document.addEventListener("change", handleDocumentChange);
   document.addEventListener("dragstart", handleDragStart);
   document.addEventListener("dragend", handleDragEnd);
@@ -122,6 +161,7 @@ function bindEvents() {
   window.addEventListener("resize", updateStickyOffsets);
   window.addEventListener("pagehide", flushPendingSave);
   window.addEventListener("beforeunload", flushPendingSave);
+  $("#executionDialog").addEventListener("close", () => { renderExecutionPanel(); refreshIcons(); });
 }
 
 function handleDocumentClick(event) {
@@ -130,6 +170,39 @@ function handleDocumentClick(event) {
 
   const action = actionButton.dataset.action;
   const id = actionButton.dataset.id;
+
+  if (action === "entry-mode") setEntryMode(id);
+  if (action === "pick-quadrant") {
+    setEntryMode("existing");
+    $("#todayQuadrantPicker").value = id;
+    renderTodayTaskPicker();
+    $("#todayTaskPicker").focus();
+  }
+  if (action === "add-to-today") addTaskToToday(id);
+  if (action === "choose-next") chooseNextTask(id);
+  if (action === "start-task") startTask(id);
+  if (action === "pause-task") {
+    const task = findTask(id);
+    if (task) { task.status = "保留"; saveAndRender(); }
+  }
+  if (action === "complete-task") setTaskDone(id, true);
+  if (action === "reopen-task") setTaskDone(id, false);
+  if (action === "open-execution") {
+    $("#executionDialog").showModal();
+    renderExecutionDialog();
+    refreshIcons();
+  }
+  if (action === "close-execution") $("#executionDialog").close();
+  if (action === "undo" && undoAction) {
+    const undo = undoAction;
+    undoAction = null;
+    undo();
+    if (saveAndRender()) showNotice("取り消しました");
+  }
+  if (action === "dismiss-notice") {
+    $("#actionNotice").hidden = true;
+    undoAction = null;
+  }
 
   if (action === "today") {
     state.selectedDate = todayISO();
@@ -196,12 +269,7 @@ function handleDocumentClick(event) {
 function handleDocumentChange(event) {
   const routineToggle = event.target.closest("[data-routine-toggle]");
   if (routineToggle) {
-    const dateLog = getRoutineLog(state.selectedDate);
-    if (routineToggle.checked) {
-      dateLog[routineToggle.dataset.routineToggle] = "完了";
-    } else {
-      delete dateLog[routineToggle.dataset.routineToggle];
-    }
+    setRoutineDone(routineToggle.dataset.routineToggle, state.selectedDate, routineToggle.checked);
     saveAndRender();
   }
 
@@ -209,10 +277,7 @@ function handleDocumentChange(event) {
   if (taskToggle) {
     const task = findTask(taskToggle.dataset.taskToggle);
     if (!task) return;
-    task.status = taskToggle.checked ? "完了" : "未着手";
-    task.progress = taskToggle.checked ? 1 : Math.min(task.progress || 0, 0.95);
-    task.completedAt = taskToggle.checked ? state.selectedDate : "";
-    saveAndRender();
+    setTaskDone(task.id, taskToggle.checked);
   }
 
   const progress = event.target.closest("[data-task-progress]");
@@ -243,6 +308,7 @@ function handleDragStart(event) {
   const card = event.target.closest("[data-task-id]");
   if (!card) return;
   if (card.closest("#focusTaskList")) {
+    draggedFocusTaskId = card.dataset.taskId;
     event.dataTransfer.setData("application/x-focus-task-id", card.dataset.taskId);
   }
   event.dataTransfer.setData("text/plain", card.dataset.taskId);
@@ -251,6 +317,7 @@ function handleDragStart(event) {
 }
 
 function handleDragEnd(event) {
+  draggedFocusTaskId = "";
   const routineCard = event.target.closest("[data-routine-id]");
   if (routineCard) routineCard.classList.remove("dragging");
   $$(".routine-item").forEach((item) => item.classList.remove("is-over"));
@@ -274,7 +341,7 @@ function handleDragOver(event) {
 
   if (isFocusTaskDrag(event)) {
     const focusList = event.target.closest("#focusTaskList [data-focus-group]");
-    const draggedTask = findTask(event.dataTransfer.getData("application/x-focus-task-id"));
+    const draggedTask = findTask(draggedFocusTaskId);
     if (focusList && draggedTask && focusTaskGroup(draggedTask) === focusList.dataset.focusGroup) {
       const targetCard = event.target.closest("#focusTaskList [data-task-id]");
       event.preventDefault();
@@ -353,6 +420,7 @@ function handleTaskPointerDown(event) {
   const quadrantCard = event.target.closest("#quadrantBoard [data-task-id]");
   const card = focusCard || quadrantCard;
   if (!card) return;
+  if (event.pointerType === "touch" && !event.target.closest(".task-drag-handle")) return;
 
   pointerTaskDrag = {
     id: card.dataset.taskId,
@@ -554,7 +622,7 @@ function handleQuickTask(event) {
     priority: quickCapturePriority(quadrant),
     startDate: state.selectedDate,
     dueDate: state.selectedDate,
-    estimateMinutes: 30,
+    estimateMinutes: Number(form.elements.estimateMinutes.value || 0),
     progress: 0,
     notes: "",
     createdAt: todayISO(),
@@ -567,6 +635,7 @@ function handleQuickTask(event) {
   appendFocusTaskOrder(task, state.selectedDate);
   form.reset();
   form.elements.quadrant.value = "q1";
+  form.elements.projectId.value = task.projectId;
   saveAndRender("今日のタスクを追加しました");
   form.elements.title.focus();
 }
@@ -615,15 +684,27 @@ function quickCapturePriority(quadrant) {
 function handleTodayTaskPick(event) {
   event.preventDefault();
   const taskId = event.currentTarget.elements.taskId.value;
-  const task = findTask(taskId);
-  if (!task) return;
+  addTaskToToday(taskId);
+}
 
-  task.focusDates = uniqueDates([...(task.focusDates || []), state.selectedDate]);
-  task.focusDismissedDates = normalizeDateList(task.focusDismissedDates).filter((date) => date < state.selectedDate);
-  if (!task.startDate) task.startDate = state.selectedDate;
-  if (!task.dueDate && task.priority === "A") task.dueDate = state.selectedDate;
-  appendFocusTaskOrder(task, state.selectedDate);
-  saveAndRender("今日へ追加済み");
+function addTaskToToday(taskId) {
+  const task = findTask(taskId);
+  if (!task || !setTaskFocus(task, state.selectedDate, true)) return;
+  saveAndRender("今日へ追加しました");
+}
+
+function setTaskFocus(task, date, selected) {
+  if (task.status === "完了" || isFocusTask(task, date) === selected) return false;
+  if (selected) {
+    task.focusDates = uniqueDates([...(task.focusDates || []), date]);
+    task.focusDismissedDates = normalizeDateList(task.focusDismissedDates).filter((item) => item !== date);
+    if (!task.startDate) task.startDate = date;
+    appendFocusTaskOrder(task, date);
+  } else {
+    task.focusDates = normalizeDateList(task.focusDates).filter((item) => item !== date);
+    task.focusDismissedDates = uniqueDates([...(task.focusDismissedDates || []), date]);
+  }
+  return true;
 }
 
 function handleRoutineSubmit(event) {
@@ -695,6 +776,14 @@ function handleTaskDialogSubmit(event) {
   const important = quadrantInfo.important;
   const urgent = quadrantInfo.urgent;
   const existing = findTask(String(data.get("id") || ""));
+  if (!String(data.get("title") || "").trim()) return;
+  const startDate = String(data.get("startDate") || "");
+  const dueDate = String(data.get("dueDate") || "");
+  if (startDate && dueDate && dueDate < startDate) {
+    form.elements.dueDate.setCustomValidity("期限は開始日以降にしてください");
+    form.elements.dueDate.reportValidity();
+    return;
+  }
   const next = {
     id: existing?.id || uid("task"),
     title: String(data.get("title")).trim(),
@@ -704,11 +793,12 @@ function handleTaskDialogSubmit(event) {
     urgent,
     status: String(data.get("status") || "未着手"),
     priority: String(data.get("priority") || "B"),
-    startDate: String(data.get("startDate") || state.selectedDate),
-    dueDate: String(data.get("dueDate") || state.selectedDate),
+    startDate,
+    dueDate,
     estimateMinutes: Number(data.get("estimateMinutes") || 0),
     progress: Number(data.get("progress") || 0) / 100,
     notes: String(data.get("notes") || ""),
+    nextAction: String(data.get("nextAction") || ""),
     createdAt: existing?.createdAt || todayISO(),
     completedAt: "",
     focusDates: existing?.focusDates || [],
@@ -725,6 +815,10 @@ function handleTaskDialogSubmit(event) {
     Object.assign(existing, next);
   } else {
     state.tasks.unshift(next);
+    if (activeView === "today") {
+      next.focusDates = [state.selectedDate];
+      appendFocusTaskOrder(next, state.selectedDate);
+    }
   }
 
   closeTaskDialog();
@@ -754,25 +848,33 @@ function handleGasSettingsSubmit(event) {
   event.preventDefault();
   const form = event.currentTarget;
   const nextUrl = String(form.elements.url.value || "").trim();
+  const spreadsheetId = String(form.elements.spreadsheetId.value || "").trim();
   if (nextUrl && !isValidGasUrl(nextUrl)) {
     alert("GASのWebアプリURLを確認してください。");
+    return;
+  }
+  if (nextUrl && !/^[a-zA-Z0-9_-]{20,}$/.test(spreadsheetId)) {
+    alert("保存先のスプレッドシートIDを入力してください。");
     return;
   }
 
   gasConfig = {
     ...gasConfig,
     url: nextUrl,
+    spreadsheetId,
     autoSync: form.elements.autoSync.checked,
   };
+  gasSyncBlocked = false;
   saveGasConfig();
   closeGasDialog();
   $("#saveStatus").textContent = getGasConnectionMode() === "vercel" ? "Vercel GAS設定を使用" : gasConfig.url ? "GAS設定済み" : "GAS未設定";
-  if (gasConfig.autoSync) initializeAutomaticSync();
+  if (gasConfig.autoSync) initialSyncReady = initializeAutomaticSync();
 }
 
 function openGasDialog() {
   const form = $("#gasForm");
   form.elements.url.value = gasConfig.url || "";
+  form.elements.spreadsheetId.value = gasConfig.spreadsheetId || gasProxySpreadsheetId;
   form.elements.autoSync.checked = Boolean(gasConfig.autoSync);
 
   const dialog = $("#gasDialog");
@@ -808,26 +910,38 @@ async function gasSave({ silent = false } = {}) {
 
 async function performGasSave({ silent }) {
   if (!ensureGasReady({ openSettings: !silent })) return false;
-  if (!silent) $("#saveStatus").textContent = "GAS保存中";
+  if (gasSyncBlocked) {
+    if (!silent) alert("同期を停止しています。端末の内容を表に保存して保護し、GASの最新版と確認してください。");
+    return false;
+  }
+  if (!flushPendingSave()) return false;
+  $("#saveStatus").textContent = "端末保存済み / 同期中";
   const connectionMode = getGasConnectionMode();
   const savedAt = gasConfig.lastLocalSaveAt || new Date().toISOString();
   const payload = {
     action: "save",
     app: "ux-todo-list-tool",
-    version: 1,
+    version: 2,
+    syncProtocol: 2,
+    spreadsheetId: expectedGasSpreadsheetId(),
+    operationId: crypto.randomUUID(),
     savedAt,
     state: JSON.parse(JSON.stringify(state)),
     sheets: buildSheetData(),
   };
 
   try {
+    const remote = await readGasSnapshot();
+    assertGasDestination(remote);
+    const base = currentGasBaseline();
+    if (!base || base.revision !== remote.revision) {
+      throw gasSyncError("CONFLICT", "読み込み後にシートが更新されたか、初回読み込みが未完了です。上書きせず停止しました。");
+    }
+    payload.baseRevision = base.revision;
+    let result;
     if (connectionMode === "vercel") {
-      const result = await gasProxyRequest("save", { method: "POST", payload });
-      if (result.savedAt && result.savedAt !== savedAt) {
-        throw new Error("GASの保存日時を確認できませんでした。");
-      }
+      result = await gasProxyRequest("save", { method: "POST", payload });
     } else {
-      await gasJsonp("ping", {}, 12000);
       await fetch(gasConfig.url, {
         method: "POST",
         mode: "no-cors",
@@ -835,34 +949,41 @@ async function performGasSave({ silent }) {
         body: JSON.stringify(payload),
       });
 
-      const verification = await gasJsonp("load", {}, 12000);
-      if (!verification?.ok || verification.savedAt !== savedAt) {
-        throw new Error("GASへ保存後の確認に失敗しました。最新の Code.gs をデプロイしてください。");
-      }
+      result = await readGasSnapshot();
     }
-
+    assertGasDestination(result);
+    if (result.savedAt !== savedAt || result.operationId !== payload.operationId) {
+      throw gasSyncError("CONFLICT", "保存結果が一致しません。再送せず停止しました。シートの最新版を確認してください。");
+    }
+    rememberGasBaseline(payload.state, result);
     gasConfig.lastSyncAt = savedAt;
     saveGasConfig();
-    $("#saveStatus").textContent = silent ? "自動GAS保存済み" : "GASへ保存済み";
+    $("#saveStatus").textContent = comparableSyncState(state) === comparableSyncState(payload.state) ? "スプレッドシート同期済み" : "端末保存済み / 同期待ち";
     return true;
   } catch (error) {
-    $("#saveStatus").textContent = "端末に保存済み / GAS保存失敗";
+    gasSyncBlocked = true;
+    $("#saveStatus").textContent = error.code === "CONFLICT" ? "端末保存済み / 競合により同期停止" : "端末に保存済み / GAS保存失敗";
+    showNotice(error.message || "GASへの保存に失敗しました。端末の内容は保持しています");
     if (!silent) alert(error.message || "GASへの保存に失敗しました。");
     return false;
   }
 }
 
 async function gasLoad({ automatic = false, silent = false } = {}) {
+  if (gasLoadInFlight || gasSaveInFlight) return false;
   if (!getGasConnectionMode()) {
     if (!automatic) ensureGasReady();
     return false;
   }
   if (!silent) $("#saveStatus").textContent = automatic ? "自動GAS読込中" : "GAS読込中";
+  gasLoadInFlight = true;
 
   try {
-    const result = getGasConnectionMode() === "vercel" ? await gasProxyRequest("load") : await gasJsonp("load");
-    if (!result?.ok) throw new Error(result?.error || "GASからデータを読み込めませんでした。");
+    const result = await readGasSnapshot();
+    if (gasSaveInFlight) return false;
+    assertGasDestination(result);
     if (!hasRemoteData(result)) {
+      if (automatic) { gasSyncBlocked = true; $("#saveStatus").textContent = "同期停止 / シートが空です"; }
       if (!automatic) throw new Error("GAS側に読み込めるデータがありません。");
       return false;
     }
@@ -870,19 +991,26 @@ async function gasLoad({ automatic = false, silent = false } = {}) {
     const loaded = normalizeGasState(result);
     const remoteSavedAt = normalizeSyncTime(result.savedAt);
     if (automatic) {
-      return applyAutomaticGasLoad(loaded, remoteSavedAt);
+      return applyAutomaticGasLoad(loaded, remoteSavedAt, result);
     }
 
-    if (!confirm("現在の画面のデータを、GASのスプレッドシートの内容に置き換えますか？")) {
+    if (!confirm("端末の内容を復旧用に退避し、GASのスプレッドシートを読み込みますか？未同期の編集は自動では統合されません。")) {
       $("#saveStatus").textContent = "読込キャンセル";
       return false;
     }
-    applyLoadedGasState(loaded, remoteSavedAt, "GAS読込済み");
+    if (!flushPendingSave()) return false;
+    localStorage.setItem(GAS_LOCAL_BACKUP_KEY, JSON.stringify({ savedAt: new Date().toISOString(), state }));
+    if (!applyLoadedGasState(loaded, remoteSavedAt, "GAS読込済み")) return false;
+    rememberGasBaseline(loaded, result);
+    gasSyncBlocked = false;
     return true;
   } catch (error) {
+    gasSyncBlocked = true;
     $("#saveStatus").textContent = automatic ? "端末に保存済み / 自動GAS読込失敗" : "GAS読込失敗";
     if (!silent) alert(error.message || "GASからの読み込みに失敗しました。");
     return false;
+  } finally {
+    gasLoadInFlight = false;
   }
 }
 
@@ -896,30 +1024,89 @@ function normalizeSyncTime(value) {
   return Number.isNaN(date.getTime()) ? "" : date.toISOString();
 }
 
-function applyAutomaticGasLoad(loaded, remoteSavedAt) {
-  const localSavedAt = normalizeSyncTime(gasConfig.lastLocalSaveAt);
-  const remoteIsNewer = Boolean(remoteSavedAt && (!localSavedAt || remoteSavedAt > localSavedAt));
-
-  if (!hasStoredState || remoteIsNewer) {
-    applyLoadedGasState(loaded, remoteSavedAt, "自動GAS読込済み");
+function applyAutomaticGasLoad(loaded, remoteSavedAt, result = null) {
+  if (!flushPendingSave()) return false;
+  const base = currentGasBaseline();
+  const local = comparableSyncState(state);
+  const remote = comparableSyncState(loaded);
+  if (result && (!hasStoredState || local === remote || (base && local === comparableSyncState(base.state)))) {
+    if (!applyLoadedGasState(loaded, remoteSavedAt, "自動GAS読込済み")) return false;
+    rememberGasBaseline(loaded, result);
+    gasSyncBlocked = false;
     return true;
   }
-
-  if (localSavedAt && (!remoteSavedAt || localSavedAt > remoteSavedAt)) {
+  if (base && result && base.revision === result.revision) {
+    gasSyncBlocked = false;
     scheduleGasAutoSave();
+    return false;
   }
+  gasSyncBlocked = true;
+  clearTimeout(gasSaveTimer);
+  $("#saveStatus").textContent = "端末保存済み / 初回確認または競合により同期停止";
+  showNotice("端末とシートの内容が異なります。上書きせず保持しています。連携メニューから確認してください");
   return false;
 }
 
+function gasSyncError(code, message) { return Object.assign(new Error(message), { code }); }
+
+function expectedGasSpreadsheetId() { return gasConfig.spreadsheetId || gasProxySpreadsheetId; }
+
+function gasConnectionKey() { return getGasConnectionMode() === "direct" ? gasConfig.url : `${window.location.origin}${VERCEL_GAS_ENDPOINT}`; }
+
+function assertGasDestination(result) {
+  if (!result?.ok) throw gasSyncError(result?.code || "GAS_ERROR", result?.error || "GASからデータを読み込めませんでした。");
+  if (result.syncProtocol !== 2 || !result.atomicWrites) throw gasSyncError("UPGRADE_REQUIRED", "GASを最新版へ再デプロイし、Google Sheets APIサービスを有効にしてください。");
+  if (!expectedGasSpreadsheetId() || result.spreadsheetId !== expectedGasSpreadsheetId()) throw gasSyncError("WRONG_SPREADSHEET", "保存先のスプレッドシートIDが未設定、またはGASの接続先と一致しません。");
+  if (typeof result.revision !== "string" || !result.revision) throw gasSyncError("UPGRADE_REQUIRED", "GASの更新版を確認できませんでした。");
+}
+
+async function readGasSnapshot() {
+  return getGasConnectionMode() === "vercel" ? gasProxyRequest("load") : gasJsonp("load");
+}
+
+function loadGasBaseline() {
+  try { return JSON.parse(localStorage.getItem(GAS_BASE_KEY) || "null"); } catch { return null; }
+}
+
+function currentGasBaseline() {
+  return gasBaseline?.connection === gasConnectionKey() && gasBaseline?.spreadsheetId === expectedGasSpreadsheetId() ? gasBaseline : null;
+}
+
+function rememberGasBaseline(savedState, result) {
+  const next = { connection: gasConnectionKey(), spreadsheetId: result.spreadsheetId, revision: result.revision, state: normalizeState(JSON.parse(JSON.stringify(savedState))) };
+  localStorage.setItem(GAS_BASE_KEY, JSON.stringify(next));
+  gasBaseline = next;
+}
+
+function comparableSyncState(input) {
+  const copy = normalizeState(JSON.parse(JSON.stringify(input)));
+  delete copy.selectedDate;
+  for (const [date, review] of Object.entries(copy.dailyReviews)) {
+    if (Object.values(review).every((value) => !value)) delete copy.dailyReviews[date];
+  }
+  for (const [date, log] of Object.entries(copy.routineLog)) {
+    if (!Object.keys(log).length) delete copy.routineLog[date];
+  }
+  const canonical = (value) => Array.isArray(value) ? value.map(canonical) : value && typeof value === "object"
+    ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])])) : value;
+  return JSON.stringify(canonical(copy));
+}
+
+function refreshGasIfIdle() {
+  if (!document.hidden && gasConfig.autoSync && getGasConnectionMode() && !gasSyncBlocked && !gasSaveInFlight && !gasLoadInFlight) gasLoad({ automatic: true, silent: true });
+}
+
 function applyLoadedGasState(loaded, remoteSavedAt, status) {
+  clearTimeout(gasSaveTimer);
   state = loaded;
   setSelectedDateToToday();
-  saveState(status, {
+  const saved = saveState(status, {
     scheduleCloud: false,
     savedAt: remoteSavedAt || new Date().toISOString(),
     syncedAt: remoteSavedAt || new Date().toISOString(),
   });
   render();
+  return saved;
 }
 
 async function gasTest() {
@@ -927,10 +1114,10 @@ async function gasTest() {
   $("#saveStatus").textContent = "GAS確認中";
 
   try {
-    const result = getGasConnectionMode() === "vercel" ? await gasProxyRequest("ping", { timeoutMs: 12000 }) : await gasJsonp("ping", {}, 12000);
-    if (!result?.ok) throw new Error(result?.error || "接続確認に失敗しました。");
+    const result = await readGasSnapshot();
+    assertGasDestination(result);
     $("#saveStatus").textContent = "GAS接続OK";
-    alert(`GASに接続できました。\n保存先: ${result.spreadsheetName || "スプレッドシート"}`);
+    alert(`GASに接続できました。\n保存先: ${result.spreadsheetName || "スプレッドシート"}\nID: ${result.spreadsheetId}\n更新競合の検出: 有効`);
   } catch (error) {
     $("#saveStatus").textContent = "GAS接続失敗";
     alert(error.message || "GASに接続できませんでした。");
@@ -938,12 +1125,17 @@ async function gasTest() {
 }
 
 function scheduleGasAutoSave() {
-  if (!gasConfig.autoSync || !getGasConnectionMode()) return;
+  if (!gasConfig.autoSync || !getGasConnectionMode() || gasSyncBlocked) return;
   clearTimeout(gasSaveTimer);
   gasSaveTimer = setTimeout(() => gasSave({ silent: true }), 1800);
 }
 
 async function initializeAutomaticSync() {
+  if (gasConfig.url && !isValidGasUrl(gasConfig.url)) {
+    gasSyncBlocked = true;
+    $("#saveStatus").textContent = "端末保存のみ / GAS URLが無効";
+    return;
+  }
   await detectVercelGasProxyConfig();
   if (!gasConfig.autoSync || !getGasConnectionMode()) return;
   await gasLoad({ automatic: true, silent: true });
@@ -981,6 +1173,7 @@ async function detectVercelGasProxyConfig() {
     const result = await gasProxyRequest("config", { timeoutMs: 4000 });
     if (!result.configured) return;
     gasProxyAvailable = true;
+    gasProxySpreadsheetId = result.spreadsheetId || "";
     if (hasStoredGasConfig) return;
     gasConfig.autoSync = true;
     saveGasConfig();
@@ -1006,7 +1199,7 @@ async function gasProxyRequest(action, { method = "GET", payload = null, timeout
     const text = await response.text();
     const result = text ? JSON.parse(text) : {};
     if (!response.ok || !result.ok) {
-      throw new Error(result.error || `Vercel APIでGAS連携に失敗しました。(${response.status})`);
+      throw gasSyncError(result.code || "GAS_ERROR", result.error || `Vercel APIでGAS連携に失敗しました。(${response.status})`);
     }
     return result;
   } catch (error) {
@@ -1068,6 +1261,7 @@ function loadGasConfig() {
       const parsed = JSON.parse(raw);
       return {
         url: String(parsed.url || ""),
+        spreadsheetId: String(parsed.spreadsheetId || ""),
         autoSync: Boolean(parsed.autoSync),
         lastSyncAt: String(parsed.lastSyncAt || ""),
         lastLocalSaveAt: String(parsed.lastLocalSaveAt || ""),
@@ -1076,7 +1270,7 @@ function loadGasConfig() {
   } catch {
     localStorage.removeItem(GAS_CONFIG_KEY);
   }
-  return { url: "", autoSync: false, lastSyncAt: "", lastLocalSaveAt: "" };
+  return { url: "", spreadsheetId: "", autoSync: false, lastSyncAt: "", lastLocalSaveAt: "" };
 }
 
 function saveGasConfig() {
@@ -1088,7 +1282,7 @@ function loadUiConfig() {
     const raw = localStorage.getItem(UI_CONFIG_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      return { settingsOpen: Boolean(parsed.settingsOpen) };
+      return { settingsOpen: Boolean(parsed.settingsOpen), nextTaskId: String(parsed.nextTaskId || ""), nextTaskDate: String(parsed.nextTaskDate || "") };
     }
   } catch {
     localStorage.removeItem(UI_CONFIG_KEY);
@@ -1097,16 +1291,16 @@ function loadUiConfig() {
 }
 
 function saveUiConfig() {
-  localStorage.setItem(UI_CONFIG_KEY, JSON.stringify(uiConfig));
+  try { localStorage.setItem(UI_CONFIG_KEY, JSON.stringify(uiConfig)); } catch { /* Task saves report storage errors separately. */ }
 }
 
 function isValidGasUrl(value) {
   try {
     const url = new URL(value);
     return url.protocol === "https:"
-      && /script\.google\.com$/.test(url.hostname)
-      && url.pathname.includes("/macros/")
-      && !url.pathname.includes("/test-deployment/");
+      && url.hostname === "script.google.com"
+      && /^\/macros\/s\/[a-zA-Z0-9_-]+\/exec$/.test(url.pathname)
+      && !/\/(test-deployment|\.\.\.)\//.test(url.pathname);
   } catch {
     return false;
   }
@@ -1121,6 +1315,9 @@ function render() {
   renderRoutineProgress();
   renderTodayTaskPicker();
   renderFocusTasks();
+  renderExecutionPanel();
+  renderCompletedTasks();
+  renderExecutionDialog();
   renderQuadrants();
   renderGantt();
   refreshIcons();
@@ -1131,6 +1328,7 @@ function renderShell() {
   $("#selectedDate").value = state.selectedDate;
   $$("[data-view-button]").forEach((button) => {
     button.classList.toggle("is-active", button.dataset.viewButton === activeView);
+    button.setAttribute("aria-current", button.dataset.viewButton === activeView ? "page" : "false");
   });
   $$(".view").forEach((view) => view.classList.remove("is-active"));
   $(`#${activeView}View`).classList.add("is-active");
@@ -1177,7 +1375,7 @@ function renderProjectOptions() {
   dialogProject.innerHTML = `<option value="">目的なし</option>${projectOptions}`;
   filter.innerHTML = `<option value="all">すべて</option>${projectOptions}`;
 
-  const quickTarget = preferredProjectId || previousQuick || state.projects[0]?.id || "";
+  const quickTarget = preferredProjectId || previousQuick || "";
   const filterTarget = preferredProjectId || previousFilter;
   quickProject.value = validProjectIds.has(quickTarget) ? quickTarget : "";
   dialogProject.value = validProjectIds.has(previousDialog) ? previousDialog : "";
@@ -1198,19 +1396,20 @@ function renderDaily() {
 }
 
 function renderMetrics() {
-  const openTasks = state.tasks.filter((task) => task.status !== "完了");
-  const dueTasks = openTasks.filter((task) => task.dueDate && task.dueDate <= state.selectedDate);
-  const q2Tasks = openTasks.filter((task) => task.quadrant === "q2");
   const routineDone = state.routines.filter((routine) => isRoutineDone(routine.id, state.selectedDate)).length;
-  const routinePct = state.routines.length ? Math.round((routineDone / state.routines.length) * 100) : 0;
   const focusTasks = getFocusTasks();
-  const focusDone = focusTasks.filter((task) => task.status === "完了").length;
-
-  $("#metricOpen").textContent = String(openTasks.length);
-  $("#metricDue").textContent = String(dueTasks.length);
-  $("#metricQ2").textContent = String(q2Tasks.length);
-  $("#metricRoutine").textContent = `${routinePct}%`;
-  $("#todaySummary").textContent = `${focusDone} / ${focusTasks.length}`;
+  const done = completedTasksForDate().length;
+  const total = done + focusTasks.length;
+  const minutes = focusTasks.reduce((sum, task) => sum + remainingMinutes(task), 0);
+  const unknown = focusTasks.filter((task) => !task.estimateMinutes).length;
+  const overdue = focusTasks.filter((task) => task.dueDate && task.dueDate < state.selectedDate).length;
+  $("#metricOpen").textContent = `${focusTasks.length}件`;
+  $("#metricDue").textContent = `${done}件`;
+  $("#metricQ2").textContent = formatDuration(minutes);
+  $("#metricRoutine").textContent = `${routineDone} / ${state.routines.length}`;
+  $("#todaySummary").textContent = `${done} / ${total} 完了`;
+  $("#dailyProgress").value = total ? Math.round(done / total * 100) : 0;
+  $("#workloadNote").textContent = [unknown ? `時間未定 ${unknown}件` : "", overdue ? `期限超過 ${overdue}件` : "", `${focusTasks.filter((task) => task.quadrant === "q2").length}件の第2象限を予定`].filter(Boolean).join(" · ");
 }
 
 function renderRoutines() {
@@ -1226,7 +1425,7 @@ function renderRoutines() {
       const done = isRoutineDone(routine.id, state.selectedDate);
       const streak = computeStreak(routine.id, state.selectedDate);
       return `
-        <article class="routine-item" draggable="true" data-routine-id="${escapeAttr(routine.id)}">
+        <article class="routine-item ${done ? "is-done" : ""}" draggable="true" data-routine-id="${escapeAttr(routine.id)}">
           <span class="routine-drag-handle" title="ドラッグして並べ替え">
             <i data-lucide="grip-vertical"></i>
           </span>
@@ -1248,9 +1447,6 @@ function renderRoutines() {
             </button>
             <button type="button" data-action="edit-routine" data-id="${escapeAttr(routine.id)}" title="編集">
               <i data-lucide="pencil"></i>
-            </button>
-            <button type="button" data-action="delete-routine" data-id="${escapeAttr(routine.id)}" title="削除">
-              <i data-lucide="trash-2"></i>
             </button>
           </div>
         </article>
@@ -1368,7 +1564,9 @@ function renderTodayTaskPicker() {
       .map((item) => `<option value="${item.id}" ${item.id === currentQuadrant ? "selected" : ""}>${item.label}（${counts[item.id] || 0}）</option>`)
       .join("");
 
-    const candidates = allCandidates.filter((task) => task.quadrant === currentQuadrant);
+    const query = $("#todayTaskSearch").value.trim().toLocaleLowerCase();
+    const previousTask = picker.value;
+    const candidates = allCandidates.filter((task) => task.quadrant === currentQuadrant && matchesTaskSearch(task, query));
     picker.innerHTML = candidates.length
       ? `<option value="">この象限のTo doから選ぶ</option>${candidates
           .map((task) => {
@@ -1379,8 +1577,9 @@ function renderTodayTaskPicker() {
           .join("")}`
       : `<option value="">この象限で今日へ追加できるTo doはありません</option>`;
 
+    picker.value = candidates.some((task) => task.id === previousTask) ? previousTask : "";
     picker.disabled = !candidates.length;
-    $("#todayTaskPickerForm button[type='submit']").disabled = !candidates.length;
+    $("#todayTaskPickerForm button[type='submit']").disabled = !picker.value;
     return;
   }
 }
@@ -1388,10 +1587,6 @@ function renderTodayTaskPicker() {
 function renderFocusTasks() {
   const root = $("#focusTaskList");
   const tasks = getFocusTasks();
-  if (!tasks.length) {
-    root.innerHTML = `<div class="empty">今日扱うタスクはありません</div>`;
-    return;
-  }
 
   const groups = [
     { id: "q1", label: "第1象限", text: "緊急・重要" },
@@ -1410,7 +1605,7 @@ function renderFocusTasks() {
               <span class="focus-task-group-label">${escapeHtml(group.label)}</span>
               <h3>${escapeHtml(group.text)}</h3>
             </div>
-            <span class="pill">${groupTasks.length}</span>
+            <div class="focus-group-tools"><span class="pill">${groupTasks.length}件</span>${group.id !== "other" ? `<button class="icon-only" type="button" data-action="pick-quadrant" data-id="${group.id}" title="${group.label}から今日へ追加" aria-label="${group.label}から今日へ追加"><i data-lucide="plus"></i></button>` : ""}</div>
           </div>
           <div class="focus-task-list task-stack" data-focus-group="${escapeAttr(group.id)}">
             ${groupTasks.length
@@ -1420,7 +1615,7 @@ function renderFocusTasks() {
                 focusPriority: index + 1,
                 focusGroup: group.id,
               })).join("")
-              : `<div class="focus-group-empty">タスクはありません</div>`}
+              : `<div class="focus-group-empty">${group.id === "q2" ? "大切なことに使う時間" : "予定なし"}</div>`}
           </div>
         </section>
       `;
@@ -1433,7 +1628,13 @@ function renderQuadrants() {
   const showDone = $("#showDone").checked;
   root.innerHTML = Object.entries(quadrantMeta)
     .map(([key, meta]) => {
-      const tasks = sortedQuadrantTasks(key, showDone);
+      const query = $("#taskSearch").value.trim().toLocaleLowerCase();
+      const filter = $("#taskStatusFilter").value;
+      const tasks = sortedQuadrantTasks(key, showDone).filter((task) => matchesTaskSearch(task, query) && (
+        filter === "all" || task.status === filter ||
+        (filter === "overdue" && task.status !== "完了" && task.dueDate && task.dueDate < state.selectedDate) ||
+        (filter === "today" && isFocusTask(task, state.selectedDate))
+      ));
       return `
         <section class="quadrant-column quadrant-${key}" data-quadrant="${key}">
           <div class="quadrant-head">
@@ -1449,7 +1650,7 @@ function renderQuadrants() {
             </div>
           </div>
           <div class="task-stack">
-            ${tasks.length ? tasks.map((task) => renderTaskCard(task)).join("") : `<div class="empty">空です</div>`}
+            ${tasks.length ? tasks.map((task) => renderTaskCard(task)).join("") : `<div class="empty">${query || filter !== "all" ? "条件に一致するタスクはありません" : "タスクはありません"}</div>`}
           </div>
         </section>
       `;
@@ -1516,7 +1717,7 @@ function renderGantt() {
               ` : ""}
             </div>
           </div>
-          <div></div>
+          <div class="gantt-project-summary"><progress value="${tasks.filter((task) => task.status === "完了").length}" max="${tasks.length || 1}" aria-label="目的の達成状況"></progress><span>${tasks.filter((task) => task.status === "完了").length} / ${tasks.length}件 完了</span></div>
         </div>
         ${tasks.length
           ? tasks
@@ -1530,11 +1731,13 @@ function renderGantt() {
             return `
               <div class="gantt-row">
                 <div class="gantt-left">
-                  <div class="gantt-task-title">${escapeHtml(task.title)}</div>
+                  <button class="gantt-task-title" type="button" data-action="edit-task" data-id="${escapeAttr(task.id)}">${escapeHtml(task.title)}</button>
                   <div class="gantt-task-meta">
                     <span>${escapeHtml(task.priority || "B")}</span>
+                    <span>${quadrantLabel(task.quadrant)}</span>
                     <span>${escapeHtml(task.status || "未着手")}</span>
-                    <span>${formatMonthDay(task.dueDate)}</span>
+                    <span>${taskDeadlineLabel(task)}</span>
+                    ${task.status !== "完了" ? renderTodayAddButton(task) : ""}
                   </div>
                 </div>
                 <div class="gantt-lane" style="background-size: calc(100% / ${weeks.length}) 100%;">
@@ -1550,9 +1753,6 @@ function renderGantt() {
             <div class="gantt-row gantt-empty-row">
               <div class="gantt-left">
                 <div class="gantt-task-title">まだタスクがありません</div>
-                <div class="gantt-task-meta">
-                  <span>この目的に紐づくタスクを作ると、今日のタスクと四象限にも出ます</span>
-                </div>
               </div>
               <div class="gantt-empty-lane">
                 ${project ? `
@@ -1574,28 +1774,31 @@ function renderGantt() {
 function renderTaskCard(task, isFocusContext = false, options = {}) {
   const project = state.projects.find((item) => item.id === task.projectId);
   const done = task.status === "完了";
-  const dueText = task.dueDate ? formatMonthDay(task.dueDate) : "期限なし";
+  const dueText = taskDeadlineLabel(task);
   const carriedOver = isFocusContext && isCarriedFocusTask(task, state.selectedDate);
   const canRemoveFromToday = isFocusContext && isFocusTask(task, state.selectedDate);
   const canMoveFocusTask = isFocusContext && options.focusCount > 1;
   const removeTitle = carriedOver ? "今日以降の持ち越しから外す" : "今日から外す";
   return `
-    <article class="task-card ${isFocusContext ? "is-focus-card" : ""} ${done ? "is-done" : ""}" draggable="true" data-task-id="${escapeAttr(task.id)}">
+    <article class="task-card ${isFocusContext ? "is-focus-card" : ""} ${done ? "is-done" : ""} ${isFocusContext && getNextTask()?.id === task.id ? "is-next" : ""}" draggable="true" data-task-id="${escapeAttr(task.id)}">
       <div class="task-top">
-        <input class="task-check" type="checkbox" data-task-toggle="${escapeAttr(task.id)}" ${done ? "checked" : ""} aria-label="完了" />
+        <input class="task-check" type="checkbox" data-task-toggle="${escapeAttr(task.id)}" ${done ? "checked" : ""} aria-label="${escapeAttr(task.title)}を${done ? "未完了に戻す" : "完了にする"}" />
         ${isFocusContext && options.focusPriority ? `<span class="focus-priority" aria-label="${escapeAttr(`${focusTaskGroupLabel(options.focusGroup)}内の優先順位 ${options.focusPriority}`)}">${options.focusPriority}</span>` : ""}
         <div>
           <div class="task-title">${escapeHtml(task.title)}</div>
+          ${task.nextAction && !done ? `<div class="task-next-action">${escapeHtml(task.nextAction)}</div>` : ""}
           <div class="task-meta">
-            <span class="badge priority-${escapeAttr((task.priority || "B").toLowerCase())}">${escapeHtml(task.priority || "B")}</span>
+            ${!isFocusContext ? `<span class="badge priority-${escapeAttr((task.priority || "B").toLowerCase())}">${escapeHtml(task.priority || "B")}</span>` : ""}
             ${renderTaskStatusBadge(task)}
             ${carriedOver ? `<span class="badge carryover">持ち越し</span>` : ""}
             ${project ? `<span class="badge project" style="border-left-color:${escapeAttr(project.color)}">${escapeHtml(project.name)}</span>` : ""}
-            <span>${dueText}</span>
+            <span class="${!done && task.dueDate && task.dueDate < state.selectedDate ? "deadline-overdue" : ""}">${dueText}</span>
             ${task.estimateMinutes ? `<span>${task.estimateMinutes}分</span>` : ""}
           </div>
         </div>
         <div class="task-actions">
+          ${!done && isFocusContext ? `<button type="button" data-action="choose-next" data-id="${escapeAttr(task.id)}" title="今やる1件にする" aria-label="今やる1件にする"><i data-lucide="crosshair"></i></button>` : ""}
+          ${!done && !isFocusContext ? renderTodayAddButton(task) : ""}
           ${canMoveFocusTask ? `
             <button type="button" data-action="move-focus-up" data-id="${escapeAttr(task.id)}" title="上へ" ${options.focusIndex === 0 ? "disabled" : ""}>
               <i data-lucide="arrow-up"></i>
@@ -1612,11 +1815,12 @@ function renderTaskCard(task, isFocusContext = false, options = {}) {
           <button type="button" data-action="edit-task" data-id="${escapeAttr(task.id)}" title="編集">
             <i data-lucide="pencil"></i>
           </button>
+          ${!done ? `<span class="task-drag-handle" title="ドラッグして並べ替え" aria-hidden="true"><i data-lucide="grip-vertical"></i></span>` : ""}
         </div>
       </div>
-      <div class="progress-line" aria-label="進捗 ${progressPct(task)}%">
+      ${task.progress > 0 && !done ? `<div class="progress-line" aria-label="進捗 ${progressPct(task)}%">
         <span style="width:${progressPct(task)}%"></span>
-      </div>
+      </div>` : ""}
     </article>
   `;
 }
@@ -1644,10 +1848,13 @@ function statusClass(status) {
 function removeTaskFromToday(taskId) {
   const task = findTask(taskId);
   if (!task || !isFocusTask(task, state.selectedDate)) return;
-  task.focusDates = normalizeDateList(task.focusDates).filter((date) => date !== state.selectedDate);
-  task.focusDismissedDates = uniqueDates([...(task.focusDismissedDates || []), state.selectedDate]);
-  applyFocusTaskOrder(state.selectedDate, getFocusTasks().filter((item) => item.id !== taskId));
-  saveAndRender("今日から外しました");
+  const previous = { focusDates: [...task.focusDates], focusDismissedDates: [...task.focusDismissedDates] };
+  setTaskFocus(task, state.selectedDate, false);
+  if (!saveAndRender()) return;
+  showNotice("今日から外しました。四象限には残っています", () => {
+    const current = findTask(taskId);
+    if (current) Object.assign(current, previous);
+  });
 }
 
 function moveFocusTask(taskId, direction) {
@@ -1669,8 +1876,6 @@ function toggleTaskStatus(taskId) {
   if (!task || task.status === "完了") return;
 
   task.status = task.status === "進行中" ? "未着手" : "進行中";
-  if (task.status === "進行中" && task.progress <= 0) task.progress = 0.1;
-  if (task.status === "未着手") task.progress = 0;
   task.completedAt = "";
   saveAndRender("ステータスを更新しました");
 }
@@ -1726,12 +1931,15 @@ function openTaskDialog(taskId = "", defaults = {}) {
   form.elements.status.value = task.status || "未着手";
   form.elements.estimateMinutes.value = task.estimateMinutes || "";
   form.elements.startDate.value = task.startDate || state.selectedDate;
-  form.elements.dueDate.value = task.dueDate || state.selectedDate;
+  form.elements.startDate.value = task.startDate || "";
+  form.elements.dueDate.value = task.dueDate || "";
+  form.elements.dueDate.setCustomValidity("");
   form.elements.important.checked = quadrantMeta[quadrant]?.important ?? Boolean(task.important);
   form.elements.urgent.checked = quadrantMeta[quadrant]?.urgent ?? Boolean(task.urgent);
   form.elements.progress.value = progressPct(task);
   form.elements.progressOutput.value = `${progressPct(task)}%`;
   form.elements.notes.value = task.notes || "";
+  form.elements.nextAction.value = task.nextAction || "";
   $("[data-action='delete-task']", form).style.visibility = task.id ? "visible" : "hidden";
 
   const dialog = $("#taskDialog");
@@ -1764,6 +1972,164 @@ function getFocusTasks(date = state.selectedDate) {
   return state.tasks
     .filter((task) => isFocusTask(task, date))
     .sort((a, b) => sortFocusTasks(a, b, date));
+}
+
+function completedTasksForDate(date = state.selectedDate) {
+  return state.tasks.filter((task) => task.status === "完了" && task.completedAt === date);
+}
+
+function remainingMinutes(task) {
+  return Math.ceil(Math.max(0, Number(task.estimateMinutes) || 0) * (1 - Math.min(1, Math.max(0, Number(task.progress) || 0))));
+}
+
+function formatDuration(minutes) {
+  if (!minutes) return "0分";
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return hours ? `${hours}時間${rest ? `${rest}分` : ""}` : `${rest}分`;
+}
+
+function taskDeadlineLabel(task) {
+  if (!task.dueDate) return "期限なし";
+  if (task.status !== "完了" && task.dueDate < state.selectedDate) return `${daysBetween(task.dueDate, state.selectedDate)}日超過`;
+  if (task.dueDate === state.selectedDate) return "今日が期限";
+  return `${formatMonthDay(task.dueDate)} 期限`;
+}
+
+function matchesTaskSearch(task, query) {
+  if (!query) return true;
+  const project = state.projects.find((item) => item.id === task.projectId);
+  return [task.title, task.nextAction, project?.name].filter(Boolean).join(" ").toLocaleLowerCase().includes(query);
+}
+
+function getNextTask() {
+  const tasks = getFocusTasks();
+  const chosen = uiConfig.nextTaskDate === state.selectedDate && tasks.find((task) => task.id === uiConfig.nextTaskId);
+  if (chosen && chosen.status !== "保留") return chosen;
+  const ordered = ["q1", "q2", "other"].flatMap((group) => tasks.filter((task) => focusTaskGroup(task) === group && task.status !== "保留"));
+  return ordered.find((task) => task.status === "進行中") || ordered[0] || null;
+}
+
+function chooseNextTask(taskId) {
+  const task = findTask(taskId);
+  if (!task || !isFocusTask(task, state.selectedDate)) return;
+  uiConfig.nextTaskId = taskId;
+  uiConfig.nextTaskDate = state.selectedDate;
+  saveUiConfig();
+  if (task.status === "保留") { task.status = "未着手"; saveState(); }
+  render();
+  $("#executionPanel").scrollIntoView({ block: "start", behavior: "smooth" });
+  $("#executionPanel [data-action='start-task'], #executionPanel [data-action='complete-task']")?.focus({ preventScroll: true });
+}
+
+function startTask(taskId) {
+  const task = findTask(taskId);
+  if (!task || !isFocusTask(task, state.selectedDate)) return;
+  task.status = "進行中";
+  task.completedAt = "";
+  uiConfig.nextTaskId = taskId;
+  uiConfig.nextTaskDate = state.selectedDate;
+  saveUiConfig();
+  saveAndRender("着手しました");
+}
+
+function setTaskDone(taskId, done) {
+  const task = findTask(taskId);
+  if (!task) return;
+  const previous = { status: task.status, progress: task.progress, completedAt: task.completedAt };
+  setTaskStatus(task, done ? "完了" : "未着手", state.selectedDate);
+  if (!saveAndRender()) return;
+  showNotice(done ? `完了：${task.title}` : `未完了に戻しました：${task.title}`, () => {
+    const current = findTask(taskId);
+    if (current) Object.assign(current, previous);
+  });
+}
+
+function setTaskStatus(task, status, date) {
+  const wasDone = task.status === "完了";
+  task.status = status;
+  if (status === "完了") {
+    task.progress = 1;
+    task.completedAt = task.completedAt || date;
+  } else {
+    if (wasDone || status === "未着手") task.progress = 0;
+    task.completedAt = "";
+  }
+}
+
+function renderTodayAddButton(task) {
+  const added = isFocusTask(task, state.selectedDate);
+  return `<button type="button" data-action="add-to-today" data-id="${escapeAttr(task.id)}" title="${added ? "今日に追加済み" : "今日へ追加"}" aria-label="${added ? "今日に追加済み" : "今日へ追加"}" ${added ? "disabled" : ""}><i data-lucide="${added ? "calendar-check" : "calendar-plus"}"></i></button>`;
+}
+
+function executionContent(task, compact = false) {
+  const project = state.projects.find((item) => item.id === task.projectId);
+  const running = task.status === "進行中";
+  return `<div class="execution-copy">
+    <div class="execution-label"><span class="${running ? "is-running" : ""}"></span>${running ? "取り組み中" : "次に取り組む"}<span class="execution-quadrant">${quadrantLabel(task.quadrant)}</span></div>
+    <h3>${escapeHtml(task.title)}</h3>
+    <div class="execution-meta">${escapeHtml(project?.name || "目的なし")} · ${taskDeadlineLabel(task)} · ${task.estimateMinutes ? `見積 ${formatDuration(task.estimateMinutes)}` : "時間未定"}</div>
+    <label class="field next-action-field"><span>次の一歩</span><input type="text" data-next-action="${escapeAttr(task.id)}" value="${escapeAttr(task.nextAction || "")}" placeholder="例：資料を開いて、見出しを1つ書く" /></label>
+  </div>
+  <div class="execution-actions">
+    ${running ? `<button class="ghost-btn" type="button" data-action="pause-task" data-id="${escapeAttr(task.id)}"><i data-lucide="pause"></i><span>いったん保留</span></button>` : `<button class="primary-btn" type="button" data-action="start-task" data-id="${escapeAttr(task.id)}"><i data-lucide="play"></i><span>取りかかる</span></button>`}
+    <button class="${running ? "primary-btn" : "ghost-btn"}" type="button" data-action="complete-task" data-id="${escapeAttr(task.id)}"><i data-lucide="check"></i><span>完了</span></button>
+    ${compact ? "" : `<button class="icon-only" type="button" data-action="open-execution" title="この1件に集中" aria-label="この1件に集中"><i data-lucide="maximize-2"></i></button>`}
+  </div>`;
+}
+
+function renderExecutionPanel() {
+  const root = $("#executionPanel");
+  const task = getNextTask();
+  const pending = getFocusTasks();
+  const done = completedTasksForDate();
+  root.classList.toggle("is-running", task?.status === "進行中");
+  root.innerHTML = task ? executionContent(task) : `<div class="execution-empty"><i data-lucide="${done.length && !pending.length ? "circle-check" : "crosshair"}"></i><div><h3>${pending.length ? "残りのタスクは保留中です" : done.length ? "今日の予定を完了しました" : "今日、前に進めることを決める"}</h3><span>${pending.length ? `保留 ${pending.length}件` : done.length ? `${done.length}件、前進しました` : "今やる1件"}</span></div></div><button class="ghost-btn" type="button" data-action="${pending.length ? "choose-next" : "pick-quadrant"}" data-id="${pending.length ? escapeAttr(pending[0].id) : "q1"}">${pending.length ? "保留中のタスクを再開" : "タスクを選ぶ"}</button>`;
+}
+
+function renderExecutionDialog() {
+  if (!$("#executionDialog").open) return;
+  const task = getNextTask();
+  $("#executionDialogContent").innerHTML = task ? executionContent(task, true) : `<div class="empty">${getFocusTasks().length ? "残りのタスクは保留中です" : "今日の予定を完了しました"}</div><button class="ghost-btn" type="button" data-action="close-execution">一覧へ戻る</button>`;
+}
+
+function renderCompletedTasks() {
+  const tasks = completedTasksForDate();
+  $("#completedSummary").textContent = `今日完了したタスク ${tasks.length}件`;
+  $("#completedTaskList").innerHTML = tasks.length ? tasks.map((task) => `<article class="completed-row"><i data-lucide="circle-check"></i><span>${escapeHtml(task.title)}</span><button class="icon-only" type="button" data-action="reopen-task" data-id="${escapeAttr(task.id)}" title="未完了に戻す" aria-label="${escapeAttr(task.title)}を未完了に戻す"><i data-lucide="undo-2"></i></button></article>`).join("") : `<div class="focus-group-empty">まだ完了したタスクはありません</div>`;
+}
+
+function setEntryMode(mode) {
+  const existing = mode === "existing";
+  $("#quickTaskForm").hidden = existing;
+  $("#todayTaskPickerForm").hidden = !existing;
+  $$("[data-action='entry-mode']").forEach((button) => {
+    const active = button.dataset.id === (existing ? "existing" : "new");
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", String(active));
+  });
+  $(existing ? "#todayTaskSearch" : "#quickTaskTitle").focus();
+}
+
+function showNotice(message, undo = null) {
+  clearTimeout(noticeTimer);
+  undoAction = undo;
+  $("#actionNoticeText").textContent = message;
+  $("#actionNotice [data-action='undo']").hidden = !undo;
+  $("#actionNotice").hidden = false;
+  if (!undo) noticeTimer = setTimeout(() => { $("#actionNotice").hidden = true; }, 6000);
+  refreshIcons();
+}
+
+function checkDateRollover() {
+  const date = todayISO();
+  if (calendarDate === date || document.querySelector("dialog[open]") || document.activeElement?.matches("input, textarea, select")) return;
+  if (state.selectedDate === calendarDate) {
+    flushPendingSave();
+    state.selectedDate = date;
+    render();
+  }
+  calendarDate = date;
 }
 
 function focusTaskGroup(task) {
@@ -1874,6 +2240,12 @@ function setMonthlyGoal(date, value) {
 function getRoutineLog(date) {
   state.routineLog[date] ||= {};
   return state.routineLog[date];
+}
+
+function setRoutineDone(routineId, date, done) {
+  const dateLog = getRoutineLog(date);
+  if (done) dateLog[routineId] = "完了";
+  else delete dateLog[routineId];
 }
 
 function isRoutineDone(routineId, date) {
@@ -2049,21 +2421,23 @@ function progressPct(task) {
 }
 
 function saveAndRender(status = "保存済み", options = {}) {
-  saveState(status, options);
+  const saved = saveState(status, options);
   render();
+  if (saved && status !== "保存済み") showNotice(status);
+  return saved;
 }
 
 function scheduleSave() {
   $("#saveStatus").textContent = "保存中";
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => saveState("保存済み"), 280);
+  saveTimer = setTimeout(() => { saveTimer = null; saveState("保存済み"); }, 280);
 }
 
 function flushPendingSave() {
-  if (!saveTimer) return;
+  if (!saveTimer) return true;
   clearTimeout(saveTimer);
   saveTimer = null;
-  saveState("保存済み");
+  return saveState("保存済み");
 }
 
 function saveState(status = "保存済み", { scheduleCloud = true, savedAt = "", syncedAt = "" } = {}) {
@@ -2074,11 +2448,12 @@ function saveState(status = "保存済み", { scheduleCloud = true, savedAt = ""
     gasConfig.lastLocalSaveAt = localSavedAt;
     if (syncedAt) gasConfig.lastSyncAt = syncedAt;
     saveGasConfig();
-    $("#saveStatus").textContent = status;
+    $("#saveStatus").textContent = syncedAt ? "スプレッドシート同期済み" : gasConfig.autoSync && getGasConnectionMode() ? "端末保存済み / 同期待ち" : "端末に保存済み";
     if (scheduleCloud) scheduleGasAutoSave();
     return true;
   } catch (error) {
     $("#saveStatus").textContent = "端末への保存に失敗";
+    showNotice("保存できませんでした。連携メニューから「表に保存」でバックアップしてください");
     return false;
   }
 }
@@ -2250,6 +2625,7 @@ function normalizeTask(task) {
     estimateMinutes: Number(task.estimateMinutes || 0),
     progress: parseProgress(task.progress),
     notes: String(task.notes || ""),
+    nextAction: String(task.nextAction || ""),
     createdAt: normalizeDate(task.createdAt) || todayISO(),
     completedAt: normalizeDate(task.completedAt) || "",
     focusDates: normalizeDateList(task.focusDates),
@@ -2349,7 +2725,7 @@ function exportSpreadsheet() {
 function buildSheetData() {
   return {
     Tasks: [
-      ["Task ID", "タスク", "Project ID", "目的 / プロジェクト", "四象限", "重要", "緊急", "ステータス", "優先度", "開始日", "期限", "見積分", "進捗", "今日扱う日", "今日扱い解除日", "並び順", "メモ", "作成日", "完了日"],
+      ["Task ID", "タスク", "Project ID", "目的 / プロジェクト", "四象限", "重要", "緊急", "ステータス", "優先度", "開始日", "期限", "見積分", "進捗", "今日扱う日", "今日扱い解除日", "並び順", "メモ", "作成日", "完了日", "次の一歩"],
       ...state.tasks.map((task) => {
         const project = state.projects.find((item) => item.id === task.projectId);
         const focusDates = focusDatesForSheet(task, state.selectedDate);
@@ -2373,6 +2749,7 @@ function buildSheetData() {
           task.notes,
           task.createdAt,
           task.completedAt,
+          task.nextAction || "",
         ];
       }),
     ],
@@ -2543,6 +2920,7 @@ function stateFromWorkbookRows(workbookRows) {
         order: row["並び順"],
         notes: row["メモ"],
         createdAt: row["作成日"],
+        nextAction: row["次の一歩"],
         completedAt: row["完了日"],
       });
     })
@@ -2857,6 +3235,9 @@ function xmlEscape(value) {
 }
 
 function refreshIcons() {
+  $$("button[title]:not([aria-label])").forEach((button) => {
+    if (!button.textContent.trim()) button.setAttribute("aria-label", button.title);
+  });
   if (window.lucide) {
     window.lucide.createIcons();
     return;

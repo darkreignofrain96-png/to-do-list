@@ -1,4 +1,5 @@
 const GAS_WEB_APP_URL = "GAS_WEB_APP_URL";
+const GAS_SPREADSHEET_ID = "GAS_SPREADSHEET_ID";
 
 module.exports = async (request, response) => {
   response.setHeader("Cache-Control", "no-store");
@@ -14,7 +15,8 @@ module.exports = async (request, response) => {
     if (request.method === "GET" && action === "config") {
       response.status(200).json({
         ok: true,
-        configured: Boolean(process.env[GAS_WEB_APP_URL]),
+        configured: Boolean(process.env[GAS_WEB_APP_URL] && process.env[GAS_SPREADSHEET_ID]),
+        spreadsheetId: process.env[GAS_SPREADSHEET_ID] || "",
         mode: "vercel",
       });
       return;
@@ -22,13 +24,21 @@ module.exports = async (request, response) => {
 
     if (request.method === "GET") {
       const result = await callGasGet(action);
+      assertDestination(result);
       response.status(200).json(result);
       return;
     }
 
     if (request.method === "POST") {
       const payload = await readRequestJson(request);
-      const result = await callGasPost({ ...payload, action: payload.action || action || "save" });
+      if (payload.syncProtocol !== 2 || !payload.baseRevision || !payload.operationId || payload.action !== "save") {
+        throw Object.assign(new Error("保存前に最新版を読み込んでください。"), { code: "BASE_REQUIRED" });
+      }
+      if (payload.spreadsheetId !== process.env[GAS_SPREADSHEET_ID]) throw Object.assign(new Error("保存先のIDが一致しません。"), { code: "WRONG_SPREADSHEET" });
+      const capability = await callGasGet("ping");
+      assertDestination(capability);
+      if (capability.syncProtocol !== 2 || !capability.atomicWrites) throw Object.assign(new Error("GASの再デプロイとGoogle Sheets APIサービスの有効化が必要です。"), { code: "UPGRADE_REQUIRED" });
+      const result = await callGasPost(payload);
       response.status(200).json(result);
       return;
     }
@@ -38,6 +48,7 @@ module.exports = async (request, response) => {
   } catch (error) {
     response.status(500).json({
       ok: false,
+      code: error.code || "GAS_ERROR",
       error: error && error.message ? error.message : String(error),
     });
   }
@@ -51,13 +62,18 @@ function getAction(request) {
 
 function getGasUrl() {
   const value = process.env[GAS_WEB_APP_URL];
-  if (!value) throw new Error(`Vercelの環境変数 ${GAS_WEB_APP_URL} が未設定です。`);
+  if (!value || !process.env[GAS_SPREADSHEET_ID]) throw new Error(`Vercelの環境変数 ${GAS_WEB_APP_URL} と ${GAS_SPREADSHEET_ID} を設定してください。`);
 
   const url = new URL(value);
-  if (url.protocol !== "https:" || !/script\.google\.com$/.test(url.hostname) || !url.pathname.includes("/macros/")) {
+  if (url.protocol !== "https:" || url.hostname !== "script.google.com" || !/^\/macros\/s\/[a-zA-Z0-9_-]+\/exec$/.test(url.pathname) || url.pathname.includes("/test-deployment/")) {
     throw new Error(`${GAS_WEB_APP_URL} にはApps ScriptのWebアプリURLを設定してください。`);
   }
   return url;
+}
+
+function assertDestination(result) {
+  if (result?.ok && result.spreadsheetId !== process.env[GAS_SPREADSHEET_ID]) throw Object.assign(new Error("GASの接続先が指定シートと一致しません。"), { code: "WRONG_SPREADSHEET" });
+  if (!result?.ok) throw Object.assign(new Error(result?.error || "GASからの応答を確認できませんでした。"), { code: result?.code || "GAS_ERROR" });
 }
 
 async function callGasGet(action) {
@@ -88,7 +104,7 @@ async function parseGasResponse(gasResponse) {
   try {
     data = text ? JSON.parse(text) : {};
   } catch {
-    data = { ok: false, error: text || "GASからJSON以外の応答が返りました。" };
+    data = { ok: false, error: "GASからJSON以外の応答が返りました。WebアプリURLとアクセス権を確認してください。" };
   }
 
   if (!gasResponse.ok) {
