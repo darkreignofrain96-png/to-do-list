@@ -104,6 +104,19 @@ test('stale and simultaneous saves cannot overwrite the accepted version', () =>
   assert.equal(s.writes(), 1);
 });
 
+test('planner envelope survives an atomic GAS save and subsequent reload unchanged', () => {
+  const p = fixture(); const s = server(p); p.baseRevision = s.load().revision;
+  const notes = 'ACHIEVEMENT_PLANNER_V1\n' + JSON.stringify({legacyNotes:'Original',plan:{vision:'Future',monthlyGoals:{'2026-11':'This month'},actionTaskId:'t0'}});
+  p.state.projects = [{id:'p1',name:'Purpose',purpose:'Why',notes}];
+  p.state.tasks[0].projectId = 'p1';
+  p.sheets.Tasks[1][2] = 'p1';
+  p.sheets.Projects = [['Project ID','Name','Purpose','Notes'],['p1','Purpose','Why',notes]];
+  s.save(p);
+  assert.equal(s.load().state.projects[0].notes, notes);
+  assert.equal(s.readTables().Projects[1][3], notes);
+  assert.equal(s.load().state.tasks[0].projectId, 'p1');
+});
+
 test('direct table changes invalidate revision even without changing Saved At', () => {
   const p = fixture(); const s = server(p); p.baseRevision = s.load().revision;
   s.edit(tables => { tables.Tasks[1][1] = 'changed directly'; });

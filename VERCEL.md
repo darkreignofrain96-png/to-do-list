@@ -25,7 +25,7 @@ GAS本体の更新は別工程です。`gas/Code.gs` をGitHubへpushしてもAp
 - Node.js: `22.x`
 - Production Branch: `main`
 
-ビルド設定は `vercel.json` に保存しています。画面用の4ファイルだけを `dist` に生成し、`api/gas.js` はVercel Functionとして動作します。GASのコード、説明資料、テスト、端末の診断メモ、環境変数を静的配信しません。
+ビルド設定は `vercel.json` に保存しています。画面用の6ファイル（ゲーム画像2点を含む）だけを `dist` に生成し、`api/gas.js` はVercel Functionとして動作します。GASのコード、説明資料、テスト、端末の診断メモ、環境変数を静的配信しません。
 
 ## 1. GASをデプロイする
 

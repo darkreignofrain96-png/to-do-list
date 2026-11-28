@@ -63,6 +63,9 @@ let gasLoadInFlight = false;
 let gasProxySpreadsheetId = "";
 let sprint = loadSprint();
 let celebrationTimer = null;
+let plannerProjectId = "";
+const PLANNER_PREFIX = "ACHIEVEMENT_PLANNER_V1\n";
+const plannerFields = ["vision", "longTerm", "learning", "decision", "outcome", "ifThen", "firstAction", "dueDate"];
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
@@ -88,6 +91,20 @@ function bindEvents() {
     refreshIcons();
   });
   $("#sprintDuration").addEventListener("change", renderSprint);
+  $("#mobileQuickForm").addEventListener("submit", handleMobileQuickAdd);
+  $("#plannerProject").addEventListener("change", (event) => {
+    plannerProjectId = event.target.value;
+    $("#plannerForm").reset();
+    renderPlanner();
+    refreshIcons();
+  });
+  $("#plannerForm").addEventListener("submit", handlePlannerSubmit);
+  $("#plannerForm").addEventListener("input", () => {
+    const form = $("#plannerForm");
+    if (!form.elements.projectId.value || !form.elements.name.value.trim()) return;
+    try { savePlannerPlan(plannerFormValues(form)); scheduleSave(); $("#plannerSaveStatus").textContent = "自動保存中"; }
+    catch (error) { $("#plannerSaveStatus").textContent = error.message; }
+  });
   $("#selectedDate").addEventListener("change", (event) => {
     state.selectedDate = event.target.value || todayISO();
     saveAndRender();
@@ -97,6 +114,7 @@ function bindEvents() {
     button.addEventListener("click", () => {
       activeView = button.dataset.viewButton;
       render();
+      if (window.matchMedia?.("(max-width: 760px)").matches) window.scrollTo({ top: 0, behavior: "instant" });
     });
   });
 
@@ -183,6 +201,8 @@ function handleDocumentClick(event) {
   const id = actionButton.dataset.id;
 
   if (action === "entry-mode") setEntryMode(id);
+  if (action === "open-quick-add") openMobileQuickAdd();
+  if (action === "close-quick-add") $("#quickAddDialog").close();
   if (action === "pick-quadrant") {
     setEntryMode("existing");
     $("#todayQuadrantPicker").value = id;
@@ -193,6 +213,27 @@ function handleDocumentClick(event) {
   if (action === "choose-next") chooseNextTask(id);
   if (action === "start-task") startTask(id);
   if (action === "quest-start") startQuest(id);
+  if (action === "open-plan") {
+    plannerProjectId = id;
+    activeView = "planner";
+    $("#plannerForm").reset();
+    render();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+  if (action === "new-plan") {
+    plannerProjectId = "";
+    $("#plannerForm").reset();
+    $("#plannerForm").elements.projectId.value = "";
+    renderPlanner();
+    $("#plannerForm").elements.name.focus();
+  }
+  if (action === "plan-gantt") {
+    if (!plannerProjectId) return;
+    preferredProjectId = plannerProjectId;
+    activeView = "gantt";
+    render();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
   if (action === "sprint-start") startSprint();
   if (action === "sprint-pause") pauseSprint();
   if (action === "sprint-reset") { sprint = null; persistSprint(); renderSprint(); }
@@ -288,7 +329,7 @@ function handleDocumentChange(event) {
     setRoutineDone(routineToggle.dataset.routineToggle, state.selectedDate, routineToggle.checked);
     if (saveAndRender() && routineToggle.checked) {
       const message = rewardMessage(before, gameProgress());
-      if (message) { showNotice(message); celebrateProgress(); }
+      if (message) { showNotice(message); celebrateProgress(before, gameProgress()); }
     }
   }
 
@@ -1341,6 +1382,7 @@ function render() {
   renderSprint();
   renderQuadrants();
   renderGantt();
+  renderPlanner();
   refreshIcons();
   updateStickyOffsets();
 }
@@ -2062,7 +2104,7 @@ function setTaskDone(taskId, done) {
   setTaskStatus(task, done ? "完了" : "未着手", state.selectedDate);
   if (!saveAndRender()) return;
   const reward = done ? rewardMessage(before, gameProgress()) : "";
-  if (reward) celebrateProgress();
+  if (reward) celebrateProgress(before, gameProgress());
   showNotice(done ? `${reward ? `${reward} · ` : ""}完了：${task.title}` : `未完了に戻しました：${task.title}`, () => {
     const current = findTask(taskId);
     if (current) Object.assign(current, previous);
@@ -2129,7 +2171,16 @@ function rewardMessage(before, after) {
   return [`+${gain} XP`, after.level > before.level ? `レベル ${after.level} に到達` : "一歩、前進しました", ...unlocked.map((badge) => `実績「${badge.title}」獲得`)].join(" · ");
 }
 
-function celebrateProgress() {
+function adventureStage(level) {
+  const safeLevel = Math.max(1, Math.floor(Number.isFinite(Number(level)) ? Number(level) : 1));
+  const chapter = Math.floor((safeLevel - 1) / 5) + 1;
+  const start = (chapter - 1) * 5 + 1;
+  const lands = ["はじまりの草原", "挑戦の森", "創造の街", "飛躍の高原", "達成の城"];
+  return { chapter, start, name: lands[(chapter - 1) % lands.length], next: start + 5,
+    steps: Array.from({ length: 5 }, (_, index) => ({ level: start + index, reached: start + index <= safeLevel, current: start + index === safeLevel })) };
+}
+
+function celebrateProgress(before, after) {
   const summary = $("#growthSummary");
   if (!summary?.classList) return;
   clearTimeout(celebrationTimer);
@@ -2137,27 +2188,197 @@ function celebrateProgress() {
   // Reset the short highlight so consecutive completions get distinct feedback.
   void summary.offsetWidth;
   summary.classList.add("is-celebrating");
-  celebrationTimer = setTimeout(() => summary.classList.remove("is-celebrating"), 900);
+  const popup = $("#questReward");
+  if (popup && before && after && !uiConfig.hideQuests) {
+    const allClear = after.quests.every((quest) => quest.done) && !before.quests.every((quest) => quest.done);
+    const levelUp = after.level > before.level;
+    popup.innerHTML = `<div class="reward-sparkles">${Array.from({length: 12}, (_, i) => `<span style="--i:${i}"></span>`).join("")}</div><i data-lucide="${levelUp ? "crown" : allClear ? "trophy" : "sparkles"}"></i><strong>${levelUp ? "LEVEL UP!" : allClear ? "ALL QUESTS CLEAR!" : "QUEST COMPLETE!"}</strong><b>+${after.totalXP - before.totalXP} XP</b><span>${levelUp ? `Lv. ${after.level} · 新しい一歩へ` : allClear ? "今日の冒険、達成！" : "小さな行動が、力になる"}</span>`;
+    popup.hidden = false;
+    refreshIcons();
+  }
+  celebrationTimer = setTimeout(() => { summary.classList.remove("is-celebrating"); if (popup) popup.hidden = true; }, 2600);
 }
 
 function renderGameProgress() {
   const progress = gameProgress();
   $("#gameDetailsToggle").checked = !uiConfig.hideQuests;
   $("#gameDetails").hidden = Boolean(uiConfig.hideQuests);
-  $("#growthSummary").innerHTML = `<div class="level-emblem" aria-hidden="true"><i data-lucide="sprout"></i></div>
-    <div class="growth-level"><strong>Lv. ${progress.level}</strong><span>累計 ${progress.totalXP.toLocaleString()} XP</span></div>
+  $("#growthSummary").innerHTML = `<div class="level-emblem" aria-hidden="true"><img src="adventurer.svg" alt="" width="32" height="40" /></div>
+    <div class="growth-level"><span class="player-rank">${progress.level >= 20 ? "実行のマスター" : progress.level >= 10 ? "挑戦の冒険者" : "はじまりの冒険者"}</span><strong>Lv. ${progress.level}</strong><span>累計 ${progress.totalXP.toLocaleString()} XP</span></div>
     <div class="growth-meter"><div><span>次のレベルまで ${100 - progress.levelXP} XP</span><strong>${progress.levelXP} / 100</strong></div><progress value="${progress.levelXP}" max="100" aria-label="次のレベルへの進捗"></progress></div>
     <div class="daily-xp"><strong>+${progress.dailyXP}</strong><span>${state.selectedDate === todayISO() ? "今日" : formatMonthDay(state.selectedDate)}の XP</span></div>`;
-  $("#dailyQuests").innerHTML = progress.quests.map((quest) => `<article class="quest-item ${quest.done ? "is-complete" : ""}">
-    <i data-lucide="${quest.done ? "circle-check" : quest.icon}" aria-hidden="true"></i>
-    <div><h3>${quest.title}</h3><p>${quest.detail}</p><span class="quest-reward">${quest.reward}</span></div>
-    ${quest.done ? `<span class="quest-complete">達成</span>` : `<button class="icon-only" type="button" data-action="quest-start" data-id="${quest.id}" title="${quest.title}に取り組む" aria-label="${quest.title}に取り組む"><i data-lucide="arrow-right"></i></button>`}</article>`).join("");
+  const stage = adventureStage(progress.level);
+  $("#adventureMap").innerHTML = `<div class="map-caption"><span>CHAPTER ${String(stage.chapter).padStart(2, "0")}</span><strong>${stage.name}</strong><small>次のエリアまで ${stage.next * 100 - 100 - progress.totalXP} XP</small></div>
+    <ol class="map-route">${stage.steps.map((step) => `<li class="${step.reached ? "is-reached" : ""} ${step.current ? "is-current" : ""}">${step.current ? `<img class="map-adventurer" src="adventurer.svg" width="32" height="40" alt="現在地" />` : ""}<span class="map-node"><i data-lucide="${step.current ? "navigation" : step.reached ? "check" : "lock-keyhole"}"></i></span><span>Lv. ${step.level}</span></li>`).join("")}</ol>`;
+  $("#dailyQuests").innerHTML = progress.quests.map((quest, index) => `<article class="quest-item quest-${quest.id} ${quest.done ? "is-complete" : ""}">
+    <div class="quest-icon"><i data-lucide="${quest.done ? "circle-check" : quest.icon}" aria-hidden="true"></i></div>
+    <div class="quest-copy"><span class="quest-number">MISSION 0${index + 1}</span><h3>${quest.title}</h3><p>${quest.detail}</p><span class="quest-reward"><i data-lucide="gem"></i>${quest.reward}</span></div>
+    ${quest.done ? `<span class="quest-complete">CLEAR<i data-lucide="check"></i></span>` : `<button class="icon-only" type="button" data-action="quest-start" data-id="${quest.id}" title="${quest.title}に取り組む" aria-label="${quest.title}に取り組む"><i data-lucide="arrow-right"></i></button>`}</article>`).join("");
   const activeDays = progress.week.filter((day) => day.xp > 0).length;
   $("#activityWeek").innerHTML = `<span>直近7日 <strong>${activeDays}日 前進</strong></span><div class="activity-days">${progress.week.map((day) => `<span class="activity-day ${day.xp ? "is-active" : ""}" title="${day.date}: ${day.xp} XP" aria-label="${day.date}: ${day.xp} XP"><span>${Number(day.date.slice(-2))}</span><i data-lucide="${day.xp ? "check" : "minus"}" aria-hidden="true"></i></span>`).join("")}</div>`;
   const achieved = progress.quests.filter((quest) => quest.done).length;
+  $("#questClearCount").textContent = achieved === 3 ? "ALL CLEAR!" : `${achieved} / 3 CLEAR`;
   $("#questEncouragement").textContent = achieved === 3 ? "今日のクエスト達成。ここで一区切りにしても大丈夫。" : achieved ? `${achieved} / 3 達成。自分のペースで。` : "今日は、ひとつできれば前進。";
-  $("#achievementSummary").textContent = `実績 ${progress.badges.filter((badge) => badge.value >= badge.target).length} / ${progress.badges.length}`;
-  $("#achievementList").innerHTML = progress.badges.map((badge) => `<div class="achievement ${badge.value >= badge.target ? "is-earned" : ""}"><i data-lucide="${badge.icon}" aria-hidden="true"></i><div><strong>${badge.title}</strong><span>${badge.unit} ${Math.min(badge.value, badge.target)} / ${badge.target}${badge.value >= badge.target ? " · 獲得済み" : ""}</span></div></div>`).join("");
+  $("#achievementSummary").textContent = `実績コレクション ${progress.badges.filter((badge) => badge.value >= badge.target).length} / ${progress.badges.length}`;
+  $("#achievementList").innerHTML = progress.badges.map((badge) => `<div class="achievement ${badge.value >= badge.target ? "is-earned" : ""}"><div class="medal"><i data-lucide="${badge.value >= badge.target ? badge.icon : "lock-keyhole"}" aria-hidden="true"></i></div><div><strong>${badge.title}</strong><span>${badge.unit} ${Math.min(badge.value, badge.target)} / ${badge.target}${badge.value >= badge.target ? " · 獲得済み" : ""}</span><progress value="${Math.min(badge.value, badge.target)}" max="${badge.target}" aria-label="${badge.title}の達成度"></progress></div></div>`).join("");
+}
+
+function openMobileQuickAdd() {
+  const form = $("#mobileQuickForm");
+  const previous = form.elements.projectId.value;
+  form.elements.projectId.innerHTML = `<option value="">目的なし</option>${state.projects.map((project) => `<option value="${escapeAttr(project.id)}">${escapeHtml(project.name)}</option>`).join("")}`;
+  form.elements.projectId.value = state.projects.some((project) => project.id === previous) ? previous : "";
+  $("#quickAddDialog").showModal();
+  form.elements.title.focus();
+}
+
+function quickEntry(input, pendingId = "") {
+  const title = String(input.title || "").trim();
+  if (!title || !quadrantMeta[input.quadrant]) return null;
+  const existing = pendingId && findTask(pendingId);
+  const task = normalizeTask({ ...(existing || {}), id: existing?.id || uid("task"), title,
+    projectId: state.projects.some((project) => project.id === input.projectId) ? input.projectId : "",
+    quadrant: input.quadrant, important: quadrantMeta[input.quadrant].important, urgent: quadrantMeta[input.quadrant].urgent,
+    estimateMinutes: [5, 15, 30, 60].includes(Number(input.estimateMinutes)) ? Number(input.estimateMinutes) : 5,
+    status: "未着手", priority: quickCapturePriority(input.quadrant), startDate: state.selectedDate,
+    dueDate: "", focusDates: input.inToday ? [state.selectedDate] : [], focusDismissedDates: [],
+    order: existing?.order ?? nextTaskOrder(input.quadrant), createdAt: existing?.createdAt || todayISO() });
+  if (existing) Object.assign(existing, task);
+  else state.tasks.unshift(task);
+  if (input.inToday) appendFocusTaskOrder(task, state.selectedDate);
+  return task;
+}
+
+function handleMobileQuickAdd(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const task = quickEntry({ title: form.elements.title.value, projectId: form.elements.projectId.value,
+    quadrant: form.elements.quadrant.value, estimateMinutes: form.elements.estimateMinutes.value, inToday: form.elements.inToday.checked }, form.dataset.pendingTaskId);
+  if (!task) return;
+  form.dataset.pendingTaskId = task.id;
+  if (!saveAndRender("タスクを追加しました")) return;
+  delete form.dataset.pendingTaskId;
+  form.reset();
+  $("#quickAddDialog").close();
+}
+
+function readPlannerNotes(notes) {
+  if (!String(notes || "").startsWith(PLANNER_PREFIX)) return { legacyNotes: String(notes || ""), plan: {} };
+  try {
+    const data = JSON.parse(notes.slice(PLANNER_PREFIX.length));
+    if (!data || Array.isArray(data) || typeof data !== "object" || !data.plan || Array.isArray(data.plan) || typeof data.plan !== "object") throw new Error();
+    return data;
+  } catch {
+    throw new Error("プランの保存データを確認できません。元のメモを保持しています。");
+  }
+}
+
+function plannerWeek(date) {
+  return addDays(date, -((parseDate(date).getDay() + 6) % 7));
+}
+
+function plannerFormValues(form) {
+  const input = Object.fromEntries(["projectId", "name", "purpose", "annual", "monthly", "weekly", ...plannerFields].map((key) => [key, form.elements[key].value]));
+  input.inToday = form.elements.inToday.checked;
+  return input;
+}
+
+function savePlannerPlan(input) {
+  const name = String(input.name || "").trim();
+  if (!name) throw new Error("目的名を入力してください");
+  let project = state.projects.find((item) => item.id === input.projectId);
+  if (input.projectId && !project) throw new Error("目的が見つかりません。選び直してください。");
+  const envelope = readPlannerNotes(project?.notes);
+  const plan = { ...envelope.plan };
+  plannerFields.forEach((key) => { plan[key] = String(input[key] || ""); });
+  plan.annualGoals = { ...plan.annualGoals, [state.selectedDate.slice(0, 4)]: String(input.annual || "") };
+  plan.monthlyGoals = { ...plan.monthlyGoals, [monthKey(state.selectedDate)]: String(input.monthly || "") };
+  plan.weeklyGoals = { ...plan.weeklyGoals, [plannerWeek(state.selectedDate)]: String(input.weekly || "") };
+  plan.inToday = Boolean(input.inToday);
+  const notes = PLANNER_PREFIX + JSON.stringify({ ...envelope, plan });
+  if (notes.length > 45000) throw new Error("プランが保存上限に近づいています。文章を短くしてください。");
+  if (!project) {
+    project = normalizeProject({ id: uid("project"), name, startDate: state.selectedDate, color: "#0f766e" });
+    state.projects.push(project);
+  }
+  Object.assign(project, { name, purpose: String(input.purpose || ""), notes });
+  return project;
+}
+
+function createPlannerAction(project) {
+  const envelope = readPlannerNotes(project.notes);
+  const plan = envelope.plan;
+  const title = String(plan.firstAction || "").trim();
+  if (!title) throw new Error("次の小さな一歩を入力してください");
+  // Keep retries idempotent, including after reload or a failed cloud save.
+  let task = findTask(plan.actionTaskId);
+  if (!task || task.projectId !== project.id || plan.actionTitle !== title) {
+    task = quickEntry({ title, projectId: project.id, quadrant: "q2", estimateMinutes: 5, inToday: plan.inToday });
+    task.nextAction = title;
+    task.dueDate = normalizeDate(plan.dueDate) || "";
+    task.notes = [project.purpose, plan.decision, plan.ifThen].filter(Boolean).join("\n");
+    plan.actionTaskId = task.id;
+    plan.actionTitle = title;
+    project.notes = PLANNER_PREFIX + JSON.stringify(envelope);
+  }
+  if (plan.inToday) setTaskFocus(task, state.selectedDate, true);
+  return task;
+}
+
+function handlePlannerSubmit(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  try {
+    if (event.submitter?.value === "action" && !form.elements.firstAction.value.trim()) {
+      form.elements.firstAction.focus();
+      throw new Error("次の小さな一歩を入力してください");
+    }
+    const project = savePlannerPlan(plannerFormValues(form));
+    plannerProjectId = project.id;
+    form.elements.projectId.value = project.id;
+    const task = event.submitter?.value === "action" ? createPlannerAction(project) : null;
+    if (saveAndRender(task ? "第2象限のアクションを保存しました" : "プランを保存しました")) {
+      $("#plannerSaveStatus").textContent = "端末保存済み";
+    }
+  } catch (error) {
+    $("#plannerSaveStatus").textContent = error.message;
+  }
+}
+
+function renderPlanner() {
+  const form = $("#plannerForm");
+  const project = state.projects.find((item) => item.id === plannerProjectId);
+  const select = $("#plannerProject");
+  select.innerHTML = `<option value="">新しい目的</option>${state.projects.map((item) => `<option value="${escapeAttr(item.id)}">${escapeHtml(item.name)}</option>`).join("")}`;
+  select.value = project?.id || "";
+  $("#plannerMonthLabel").textContent = `${formatMonthLabel(monthKey(state.selectedDate))}の目標`;
+  $("#plannerWeekLabel").textContent = `${formatMonthDay(plannerWeek(state.selectedDate))}からの週の目標`;
+  if (project) {
+    try {
+      const { plan } = readPlannerNotes(project.notes);
+      const values = { projectId: project.id, name: project.name, purpose: project.purpose, ...Object.fromEntries(plannerFields.map((key) => [key, plan[key] || ""])),
+        annual: plan.annualGoals?.[state.selectedDate.slice(0, 4)] || "",
+        monthly: plan.monthlyGoals?.[monthKey(state.selectedDate)] || "", weekly: plan.weeklyGoals?.[plannerWeek(state.selectedDate)] || "" };
+      Object.entries(values).forEach(([key, value]) => setValueIfNotFocused(`#plannerForm [name='${key}']`, value));
+      form.elements.inToday.checked = plan.inToday !== false;
+    } catch (error) {
+      form.elements.projectId.value = project.id;
+      $("#plannerSaveStatus").textContent = error.message;
+    }
+  }
+  $("[data-action='plan-gantt']").disabled = !project;
+  const tasks = project ? state.tasks.filter((task) => task.projectId === project.id).sort(sortTasksByOrder) : [];
+  $("#plannerTasks").innerHTML = tasks.length ? tasks.map((task) => renderTaskCard(task)).join("") : `<p class="empty-state">まだアクションがありません</p>`;
+  const goals = state.projects.flatMap((item) => {
+    try {
+      const { plan } = readPlannerNotes(item.notes);
+      const monthly = plan.monthlyGoals?.[monthKey(state.selectedDate)];
+      const weekly = plan.weeklyGoals?.[plannerWeek(state.selectedDate)];
+      return monthly || weekly ? [{ project: item, monthly, weekly }] : [];
+    } catch { return []; }
+  });
+  $("#plannerTodayGoals").hidden = !goals.length;
+  $("#plannerTodayGoalList").innerHTML = goals.map(({project: item, monthly, weekly}) => `<div class="planner-goal-row"><div><strong>${escapeHtml(item.name)}</strong>${monthly ? `<p><span>今月</span>${escapeHtml(monthly)}</p>` : ""}${weekly ? `<p><span>今週</span>${escapeHtml(weekly)}</p>` : ""}</div><button class="icon-only" type="button" data-action="open-plan" data-id="${escapeAttr(item.id)}" title="${escapeAttr(item.name)}のプランを開く" aria-label="${escapeAttr(item.name)}のプランを開く"><i data-lucide="arrow-up-right"></i></button></div>`).join("");
 }
 
 function startQuest(id) {
@@ -2664,10 +2885,12 @@ function saveState(status = "保存済み", { scheduleCloud = true, savedAt = ""
     if (syncedAt) gasConfig.lastSyncAt = syncedAt;
     saveGasConfig();
     $("#saveStatus").textContent = syncedAt ? "スプレッドシート同期済み" : gasConfig.autoSync && getGasConnectionMode() ? "端末保存済み / 同期待ち" : "端末に保存済み";
+    if (activeView === "planner" && plannerProjectId) $("#plannerSaveStatus").textContent = $("#saveStatus").textContent;
     if (scheduleCloud) scheduleGasAutoSave();
     return true;
   } catch (error) {
     $("#saveStatus").textContent = "端末への保存に失敗";
+    if (activeView === "planner") $("#plannerSaveStatus").textContent = "端末への保存に失敗";
     showNotice("保存できませんでした。連携メニューから「表に保存」でバックアップしてください");
     return false;
   }

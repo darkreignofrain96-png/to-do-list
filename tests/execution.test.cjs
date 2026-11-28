@@ -40,6 +40,106 @@ function app() {
   return { run, json, storage };
 }
 
+test('adventure chapters have one current node and stable five-level boundaries', () => {
+  const { run, json } = app();
+  for (const level of [1, 5, 6, 10, 11, 25, 26, 1001]) {
+    const stage = json(`adventureStage(${level})`);
+    assert.equal(stage.steps.length, 5);
+    assert.equal(stage.steps.filter(step => step.current).length, 1);
+    assert.equal(stage.steps.find(step => step.current).level, level);
+    assert.equal(stage.next, stage.start + 5);
+    assert.ok(stage.name);
+  }
+  assert.equal(run('adventureStage(Infinity).start'), 1);
+  assert.equal(run('adventureStage(-10).start'), 1);
+});
+
+test('mobile quick entry validates input and retries do not duplicate a failed save', () => {
+  const { run } = app();
+  assert.equal(run(`quickEntry({title:'  ', quadrant:'q1'})`), null);
+  assert.equal(run(`quickEntry({title:'Test', quadrant:'q9'})`), null);
+  run(`const input = {title:'  First step  ', quadrant:'q1', inToday:true, estimateMinutes:15, projectId:'missing'};
+    const first = quickEntry(input);
+    localStorage.setItem = () => { throw new Error('quota'); };
+    saveState(); quickEntry(input, first.id);`);
+  assert.equal(run('state.tasks.length'), 1);
+  assert.equal(run('state.tasks[0].title'), 'First step');
+  assert.equal(run('state.tasks[0].projectId'), '');
+  assert.equal(run('getFocusTasks().length'), 1);
+});
+
+test('planner preserves legacy notes and unknown metadata through edits', () => {
+  const { run, json } = app();
+  run(`state.projects.push(normalizeProject({id:'p1',name:'Existing',notes:'Original notes'}));
+    const input = {projectId:'p1',name:'My purpose',purpose:'Why',vision:'Future',monthly:'September',weekly:'This week'};
+    savePlannerPlan(input);
+    const saved = readPlannerNotes(state.projects[0].notes);
+    saved.futureMetadata = {keep:true}; saved.plan.extra = 'keep';
+    state.projects[0].notes = PLANNER_PREFIX + JSON.stringify(saved);
+    savePlannerPlan({...input,vision:'New future'});`);
+  const envelope = json('readPlannerNotes(state.projects[0].notes)');
+  assert.equal(envelope.legacyNotes, 'Original notes');
+  assert.equal(envelope.plan.extra, 'keep');
+  assert.deepEqual(envelope.futureMetadata, {keep:true});
+  assert.equal(envelope.plan.vision, 'New future');
+  assert.equal(run('state.projects.length'), 1);
+});
+
+test('planner rejects malformed notes, missing projects and oversized content without mutation', () => {
+  const { run, json } = app();
+  run(`state.projects.push(normalizeProject({id:'p1',name:'Existing',notes:PLANNER_PREFIX + '{broken'}));`);
+  const before = json('state');
+  assert.throws(() => run(`savePlannerPlan({projectId:'p1',name:'Changed'})`));
+  assert.throws(() => run(`savePlannerPlan({projectId:'missing',name:'Changed'})`));
+  assert.throws(() => run(`savePlannerPlan({name:'Too large',vision:'x'.repeat(46000)})`));
+  assert.deepEqual(json('state'), before);
+});
+
+test('planner monthly and Monday-based weekly goals do not overwrite other periods', () => {
+  const { run, json } = app();
+  run(`const p = savePlannerPlan({name:'Goal',monthly:'September',weekly:'Week one'});
+    state.selectedDate='2026-10-01'; savePlannerPlan({projectId:p.id,name:'Goal',monthly:'October',weekly:'Week two'});`);
+  const plan = json('readPlannerNotes(state.projects[0].notes).plan');
+  assert.deepEqual(plan.monthlyGoals, {'2026-09':'September','2026-10':'October'});
+  assert.deepEqual(plan.weeklyGoals, {'2026-09-21':'Week one','2026-09-28':'Week two'});
+  assert.equal(run(`plannerWeek('2026-11-29')`), '2026-11-23');
+  run(`savePlannerPlan({projectId:p.id,name:'Goal',annual:'This year'}); state.selectedDate='2027-01-01'; savePlannerPlan({projectId:p.id,name:'Goal',annual:'Next year'});`);
+  assert.deepEqual(json('readPlannerNotes(p.notes).plan.annualGoals'), {'2026':'This year','2027':'Next year'});
+});
+
+test('planner action links project, q2 and today without duplicate creation or repeated rewards', () => {
+  const { run } = app();
+  run(`const input = {name:'Goal',firstAction:'Open the book',inToday:false,dueDate:'2026-10-01'};
+    const p = savePlannerPlan(input); const t = createPlannerAction(p);
+    savePlannerPlan({...input,projectId:p.id,inToday:true}); createPlannerAction(p);`);
+  assert.equal(run('state.tasks.length'), 1);
+  assert.equal(run('getFocusTasks().length'), 1);
+  assert.equal(run('state.tasks[0].quadrant'), 'q2');
+  assert.equal(run('state.tasks[0].projectId === state.projects[0].id'), true);
+  assert.equal(run('state.tasks[0].dueDate'), '2026-10-01');
+  run(`setTaskDone(t.id,true); createPlannerAction(p);`);
+  assert.equal(run('gameProgress().totalXP'), 30);
+  assert.equal(run('state.tasks.length'), 1);
+  run(`savePlannerPlan({...input,projectId:p.id,firstAction:'Write a note'}); createPlannerAction(p);`);
+  assert.equal(run('state.tasks.length'), 2);
+});
+
+test('planner and action identity round-trip through local, GAS and spreadsheet persistence', () => {
+  const { run, json } = app();
+  run(`const p = savePlannerPlan({name:'Goal',purpose:'Why',vision:'Future',firstAction:'Start',inToday:true,monthly:'Monthly',weekly:'Weekly'});
+    createPlannerAction(p); saveState();
+    const localCopy = normalizeState(JSON.parse(localStorage.getItem(STORAGE_KEY)));
+    const gasCopy = normalizeGasState({state:JSON.parse(JSON.stringify(state))});
+    const sheetCopy = stateFromWorkbookRows(buildSheetData());`);
+  for (const target of ['localCopy', 'gasCopy', 'sheetCopy']) {
+    assert.equal(run(`${target}.projects[0].notes`), run('state.projects[0].notes'));
+    assert.equal(run(`${target}.tasks[0].projectId`), run('state.projects[0].id'));
+    assert.deepEqual(json(`${target}.tasks[0].focusDates`), ['2026-09-21']);
+  }
+  run(`state=sheetCopy; createPlannerAction(state.projects[0]);`);
+  assert.equal(run('state.tasks.length'), 1);
+});
+
 test('completion remains visible and survives saving, loading and undo', () => {
   const { run, json } = app();
   run(`seed('first'); setTaskDone('first', true); state = normalizeState(JSON.parse(localStorage.getItem(STORAGE_KEY)));`);

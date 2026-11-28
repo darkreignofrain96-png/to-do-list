@@ -2,12 +2,12 @@
 <html lang="ja">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>To do List | 日課・四象限・ガント</title>
-    <link rel="stylesheet" href="styles.css?v=20261128-1" />
+    <link rel="stylesheet" href="styles.css?v=20261129-1" />
     <script defer src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-    <script defer src="app.js?v=20261128-1"></script>
+    <script defer src="app.js?v=20261129-1"></script>
     <script defer src="site-tools.js?v=20261104-2"></script>
   </head>
   <body>
@@ -86,6 +86,10 @@
           <i data-lucide="gantt-chart-square"></i>
           <span>ガント</span>
         </button>
+        <button type="button" data-view-button="planner"><i data-lucide="compass"></i><span>プラン</span></button>
+        <button class="mobile-add-tab" type="button" data-action="open-quick-add" aria-label="タスクをすぐ追加">
+          <i data-lucide="plus"></i><span>追加</span>
+        </button>
       </nav>
 
       <main>
@@ -112,6 +116,7 @@
                   <input id="mainGoal" type="text" placeholder="今日もっとも前進させること" />
                 </label>
               </div>
+              <details id="plannerTodayGoals" class="planner-today-goals" hidden><summary>目的別の目標</summary><div id="plannerTodayGoalList"></div></details>
             </section>
 
             <section id="executionPanel" class="execution-panel" aria-label="今やる1件"></section>
@@ -129,11 +134,13 @@
 
             <section class="progress-hub" aria-labelledby="progressTitle">
               <div class="progress-heading">
-                <div><span class="progress-eyebrow">小さな前進を、積み重ねる</span><h2 id="progressTitle">今日のクエスト</h2></div>
-                <label class="progress-toggle"><input id="gameDetailsToggle" type="checkbox" checked />クエストを表示</label>
+                <div><span class="progress-eyebrow">YOUR ADVENTURE</span><h2 id="progressTitle">冒険の記録</h2></div>
+                <label class="progress-toggle"><input id="gameDetailsToggle" type="checkbox" checked />マップ・クエスト</label>
               </div>
               <div id="growthSummary" class="growth-summary"></div>
               <div id="gameDetails">
+                <div id="adventureMap" class="adventure-map" aria-label="レベルの冒険マップ"></div>
+                <div class="quest-board-heading"><h3>デイリークエスト</h3><span id="questClearCount"></span></div>
                 <div id="dailyQuests" class="daily-quests"></div>
                 <div class="progress-bottom"><div id="activityWeek" class="activity-week"></div><span id="questEncouragement"></span></div>
                 <details id="achievementDetails" class="achievement-details">
@@ -341,6 +348,53 @@
 
           <div id="ganttChart" class="gantt-wrap"></div>
         </section>
+        <section id="plannerView" class="view" aria-labelledby="plannerTitle">
+          <div class="section-heading page-heading">
+            <div><p class="eyebrow">ACHIEVEMENT PLANNER</p><h2 id="plannerTitle">理想から、今日の一歩へ</h2></div>
+            <button class="ghost-btn" type="button" data-action="new-plan"><i data-lucide="plus"></i><span>新しい目的</span></button>
+          </div>
+          <label class="field planner-selector"><span>取り組む目的</span><select id="plannerProject"></select></label>
+          <form id="plannerForm" class="planner-form">
+            <input type="hidden" name="projectId" />
+            <section class="planner-step">
+              <div class="planner-step-title"><span>01</span><h3>大切にしたいこと</h3></div>
+              <div class="form-grid">
+                <label class="field"><span>目的 / プロジェクト名</span><input name="name" required maxlength="200" placeholder="健康、家族、仕事、自分の挑戦…" /></label>
+                <label class="field"><span>理念・価値観</span><input name="purpose" maxlength="1000" placeholder="何のために、誰のために" /></label>
+              </div>
+              <label class="field"><span>ビジョン・なりたい姿</span><textarea name="vision" rows="2" placeholder="実現したとき、どんな日々を過ごしている？"></textarea></label>
+            </section>
+            <section class="planner-step">
+              <div class="planner-step-title"><span>02</span><h3>目標を具体化する</h3></div>
+              <div class="form-grid">
+                <label class="field"><span>中長期の目標</span><textarea name="longTerm" rows="2"></textarea></label>
+                <label class="field"><span>今年の目標</span><textarea name="annual" rows="2"></textarea></label>
+                <label class="field"><span id="plannerMonthLabel">今月の目標</span><textarea name="monthly" rows="2"></textarea></label>
+                <label class="field"><span id="plannerWeekLabel">今週の目標</span><textarea name="weekly" rows="2"></textarea></label>
+              </div>
+            </section>
+            <section class="planner-step">
+              <div class="planner-step-title"><span>03</span><h3>学びを、決断と行動へ</h3></div>
+              <details class="planner-reflection"><summary>学び・決断・障害への備え</summary><div class="form-grid">
+                <label class="field"><span>学んだこと</span><textarea name="learning" rows="2"></textarea></label>
+                <label class="field"><span>実行すると決めたこと</span><textarea name="decision" rows="2"></textarea></label>
+                <label class="field"><span>得られる成果 / 行動しないリスク</span><textarea name="outcome" rows="2"></textarea></label>
+                <label class="field"><span>障害が起きたら、どうする？</span><textarea name="ifThen" rows="2" placeholder="もし時間がなければ、最初の5分だけ取り組む"></textarea></label>
+              </div></details>
+              <label class="field"><span>次の小さな一歩</span><input name="firstAction" maxlength="300" placeholder="例：資料を開いて、見出しを3つ書く" /></label>
+              <div class="form-grid">
+                <label class="field"><span>期限</span><input name="dueDate" type="date" /></label>
+                <label class="check-chip"><input name="inToday" type="checkbox" checked /><span>今日のタスクにも入れる</span></label>
+              </div>
+            </section>
+            <div class="planner-actions">
+              <span id="plannerSaveStatus" role="status"></span>
+              <button class="ghost-btn" type="submit" value="save"><i data-lucide="save"></i><span>プランを保存</span></button>
+              <button class="primary-btn" type="submit" value="action"><i data-lucide="arrow-right"></i><span>第2象限へ追加</span></button>
+            </div>
+          </form>
+          <section class="planner-linked"><div class="section-heading"><h3>この目的のアクション</h3><button class="ghost-btn compact" type="button" data-action="plan-gantt"><i data-lucide="chart-no-axes-gantt"></i><span>ガントで見る</span></button></div><div id="plannerTasks"></div></section>
+        </section>
       </main>
     </div>
 
@@ -402,6 +456,22 @@
         </div>
       </form>
     </dialog>
+
+    <dialog id="quickAddDialog" class="settings-dialog quick-add-dialog" aria-labelledby="quickAddTitle">
+      <form id="mobileQuickForm">
+        <div class="dialog-head"><div><p class="eyebrow">NEW QUEST</p><h2 id="quickAddTitle">次の一歩を追加</h2></div><button class="icon-only" type="button" data-action="close-quick-add" aria-label="閉じる" title="閉じる"><i data-lucide="x"></i></button></div>
+        <label class="field"><span>やること</span><input name="title" type="text" maxlength="300" autocomplete="off" placeholder="まず5分で進められること" required /></label>
+        <div class="quick-add-grid">
+          <label class="field"><span>象限</span><select name="quadrant"><option value="q1">第1象限・緊急で重要</option><option value="q2">第2象限・未来への投資</option><option value="q3">第3象限・緊急</option><option value="q4">第4象限・その他</option></select></label>
+          <label class="field"><span>見積時間</span><select name="estimateMinutes"><option value="5">5分</option><option value="15">15分</option><option value="30">30分</option><option value="60">60分</option></select></label>
+        </div>
+        <label class="field"><span>目的</span><select name="projectId"></select></label>
+        <label class="check-chip"><input name="inToday" type="checkbox" checked /><span>今日のタスクにも入れる</span></label>
+        <div class="dialog-actions"><button class="primary-btn" type="submit"><i data-lucide="plus"></i><span>追加する</span></button></div>
+      </form>
+    </dialog>
+
+    <div id="questReward" class="quest-reward-popup" hidden aria-hidden="true"></div>
 
     <dialog id="taskDialog" class="task-dialog">
       <form id="taskDialogForm" method="dialog">
