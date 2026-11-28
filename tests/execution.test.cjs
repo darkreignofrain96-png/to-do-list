@@ -54,6 +54,85 @@ test('adventure chapters have one current node and stable five-level boundaries'
   assert.equal(run('adventureStage(-10).start'), 1);
 });
 
+test('execution history separates tasks and routine logs without inferring missing completion dates', () => {
+  const { run, json } = app();
+  run(`seed('dated','q2'); seed('undated'); seed('future'); seed('open');
+    Object.assign(findTask('dated'),{status:'完了',completedAt:'2026-09-20'});
+    Object.assign(findTask('undated'),{status:'完了',dueDate:'2026-09-21'});
+    Object.assign(findTask('future'),{status:'完了',completedAt:'2999-01-01'});
+    state.routines=[normalizeRoutine({id:'r1',title:'Read'})];
+    state.routineLog={'2026-09-20':{r1:'完了',removed:'完了'},'2026-09-21':{r1:'未完了'},'2999-01-01':{r1:'完了'}};`);
+  const records = json(`executionRecords('2026-09-21')`);
+  assert.equal(records.length, 4);
+  assert.equal(records.find(record => record.key === 'task:undated').date, '');
+  assert.equal(records.find(record => record.key === 'task:dated').xp, 30);
+  assert.equal(records.filter(record => record.type === 'routine').length, 2);
+  assert.equal(records.find(record => record.key.includes(':removed')).title, '削除済みの日課');
+  assert.equal(records.reduce((sum, record) => sum + record.xp, 0), 60);
+});
+
+test('calendar has correct leap days, Monday offsets and month boundaries', () => {
+  const { run, json } = app();
+  const records = [{date:'2024-02-29',type:'task',quadrant:'q2',xp:30}, {date:'2024-03-01',type:'routine',xp:5}, {date:'',type:'task',xp:20}];
+  const month = json(`executionMonth('2024-02', ${JSON.stringify(records)})`);
+  assert.equal(month.days.length, 29);
+  assert.equal(month.offset, 3);
+  assert.equal(month.tasks, 1);
+  assert.equal(month.q2, 1);
+  assert.equal(month.routines, 0);
+  assert.equal(month.xp, 30);
+  assert.equal(month.activeDays, 1);
+  assert.equal(run(`executionMonth('2026-02', []).days.length`), 28);
+  assert.equal(run(`validHistoryDate('2026-02-29')`), false);
+  assert.throws(() => run(`executionMonth('2026-13', [])`));
+});
+
+test('completion undo and routine undo immediately remove their history and reward', () => {
+  const { run } = app();
+  run(`seed('task'); setTaskDone('task',true); state.routineLog[state.selectedDate]={r1:'完了'};`);
+  assert.equal(run(`executionRecords().length`), 2);
+  run(`setTaskDone('task',false); state.routineLog[state.selectedDate].r1='未完了';`);
+  assert.equal(run(`executionRecords().length`), 0);
+  assert.equal(run(`document.querySelector('#questReward').hidden`), true);
+});
+
+test('historical planner goals and daily reviews are read without migrating or duplicating data', () => {
+  const { run, json } = app();
+  run(`state.monthlyGoals={'2026-07':'Past goal','2026-08':''};
+    state.dailyReviews={'2026-07-08':{mainGoal:'Daily priority',reviewDone:'Finished',reviewGap:'',reviewNext:''},'2026-08-01':{mainGoal:''},'bad':{mainGoal:'Ignore'}};
+    savePlannerPlan({name:'Purpose',annual:'Year',monthly:'Month',weekly:'Week'});`);
+  const before = json('state');
+  const records = json('plannerSavedRecords()');
+  assert.equal(records.length, 6);
+  assert.ok(records.some(record => record.month === '2026-07' && record.text === 'Past goal'));
+  assert.ok(records.some(record => record.type === '日次記録' && record.text === 'Daily priority'));
+  assert.deepEqual(json('state'), before);
+  assert.deepEqual(json('plannerSavedRecords()'), records);
+});
+
+test('planner initial selection remembers a valid project and prefers stored plans over blank forms', () => {
+  const { run } = app();
+  run(`state.projects.push(normalizeProject({id:'old',name:'Existing purpose'})); const p=savePlannerPlan({name:'Stored plan'});`);
+  assert.equal(run(`initialPlannerProjectId(state.projects, 'old')`), 'old');
+  assert.equal(run(`initialPlannerProjectId(state.projects, 'deleted')`), run('p.id'));
+  assert.equal(run(`initialPlannerProjectId([], '')`), '');
+});
+
+test('execution and planner histories survive GAS and workbook round trips with no side effects', () => {
+  const { run, json } = app();
+  run(`seed('task','q2'); setTaskDone('task',true);
+    state.routines=[normalizeRoutine({id:'r',title:'Routine'})]; state.routineLog[state.selectedDate]={r:'完了'};
+    state.monthlyGoals={'2026-09':'Goal'}; getReview(state.selectedDate).reviewDone='Done';
+    const recordsBefore=executionRecords(); const plansBefore=plannerSavedRecords();
+    const gasCopy=normalizeGasState({state:JSON.parse(JSON.stringify(state))});
+    const sheetCopy=stateFromWorkbookRows(buildSheetData());`);
+  for (const target of ['gasCopy', 'sheetCopy']) {
+    run(`state=${target};`);
+    assert.deepEqual(json('executionRecords()'), json('recordsBefore'));
+    assert.deepEqual(json('plannerSavedRecords()'), json('plansBefore'));
+  }
+});
+
 test('mobile quick entry validates input and retries do not duplicate a failed save', () => {
   const { run } = app();
   assert.equal(run(`quickEntry({title:'  ', quadrant:'q1'})`), null);

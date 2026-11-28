@@ -4,10 +4,10 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>To do List | 日課・四象限・ガント</title>
-    <link rel="stylesheet" href="styles.css?v=20261129-1" />
+    <link rel="stylesheet" href="styles.css?v=20261129-2" />
     <script defer src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-    <script defer src="app.js?v=20261129-1"></script>
+    <script defer src="app.js?v=20261129-2"></script>
     <script defer src="site-tools.js?v=20261104-2"></script>
   </head>
   <body>
@@ -143,6 +143,16 @@
                 <div class="quest-board-heading"><h3>デイリークエスト</h3><span id="questClearCount"></span></div>
                 <div id="dailyQuests" class="daily-quests"></div>
                 <div class="progress-bottom"><div id="activityWeek" class="activity-week"></div><span id="questEncouragement"></span></div>
+                <section class="execution-history" aria-labelledby="historyTitle">
+                  <div class="history-heading"><div><h3 id="historyTitle">実行の足あと</h3><p id="historyLifetime"></p></div><div class="history-period"><button class="icon-only" type="button" data-action="history-prev" aria-label="前の月" title="前の月"><i data-lucide="chevron-left"></i></button><input id="historyMonth" type="month" aria-label="実行記録の月" /><button class="icon-only" type="button" data-action="history-next" aria-label="次の月" title="次の月"><i data-lucide="chevron-right"></i></button><button class="ghost-btn compact" type="button" data-action="history-current">今月</button></div></div>
+                  <div id="historyStats" class="history-stats"></div>
+                  <div class="history-columns">
+                    <div class="history-calendar-panel"><div class="history-calendar-weekdays" aria-hidden="true"><span>月</span><span>火</span><span>水</span><span>木</span><span>金</span><span>土</span><span>日</span></div><div id="historyCalendar" class="history-calendar" role="group" aria-label="日別の実行記録"></div><div class="history-legend"><span><i class="history-key task-key"></i>タスク</span><span><i class="history-key routine-key"></i>日課</span><span>完了した数</span></div></div>
+                    <div class="history-log-panel"><div class="history-log-heading" role="status" aria-live="polite" aria-atomic="true"><h4 id="historyDayTitle"></h4><span id="historyDayXP"></span></div><div id="historyLog" class="history-log"></div><button id="historyMore" class="ghost-btn compact" type="button" data-action="history-more" hidden>さらに表示</button></div>
+                  </div>
+                  <div class="history-footer"><div class="entry-modes" role="group" aria-label="実行ログの表示期間"><button type="button" data-action="history-month-log">月の一覧</button><button id="historyUndated" type="button" data-action="history-undated"></button></div></div>
+                  <details class="history-project-details"><summary>目的別の達成</summary><div id="historyProjects"></div></details>
+                </section>
                 <details id="achievementDetails" class="achievement-details">
                   <summary><i data-lucide="award"></i><span id="achievementSummary">実績</span><i data-lucide="chevron-down"></i></summary>
                   <div id="achievementList" class="achievement-list"></div>
@@ -354,6 +364,11 @@
             <button class="ghost-btn" type="button" data-action="new-plan"><i data-lucide="plus"></i><span>新しい目的</span></button>
           </div>
           <label class="field planner-selector"><span>取り組む目的</span><select id="plannerProject"></select></label>
+          <details id="plannerSavedHistory" class="planner-saved-history" open>
+            <summary><i data-lucide="archive"></i><span>保存済みの目標・振り返り</span><span id="plannerHistoryCount"></span></summary>
+            <div class="planner-history-toolbar"><label class="field"><span>記録の月</span><select id="plannerHistoryMonth"></select></label></div>
+            <div id="plannerHistoryRecords"></div>
+          </details>
           <form id="plannerForm" class="planner-form">
             <input type="hidden" name="projectId" />
             <section class="planner-step">
@@ -393,6 +408,7 @@
               <button class="primary-btn" type="submit" value="action"><i data-lucide="arrow-right"></i><span>第2象限へ追加</span></button>
             </div>
           </form>
+          <details id="plannerLegacyNotes" class="planner-legacy-notes" hidden><summary>以前の目的メモ</summary><p id="plannerLegacyText"></p></details>
           <section class="planner-linked"><div class="section-heading"><h3>この目的のアクション</h3><button class="ghost-btn compact" type="button" data-action="plan-gantt"><i data-lucide="chart-no-axes-gantt"></i><span>ガントで見る</span></button></div><div id="plannerTasks"></div></section>
         </section>
       </main>

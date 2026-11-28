@@ -64,6 +64,11 @@ let gasProxySpreadsheetId = "";
 let sprint = loadSprint();
 let celebrationTimer = null;
 let plannerProjectId = "";
+let plannerSelectionInitialized = false;
+let plannerHistoryMonth = "";
+let historyMonth = "";
+let historyDay = "";
+let historyLimit = 12;
 const PLANNER_PREFIX = "ACHIEVEMENT_PLANNER_V1\n";
 const plannerFields = ["vision", "longTerm", "learning", "decision", "outcome", "ifThen", "firstAction", "dueDate"];
 
@@ -91,12 +96,23 @@ function bindEvents() {
     refreshIcons();
   });
   $("#sprintDuration").addEventListener("change", renderSprint);
+  $("#historyMonth").addEventListener("change", (event) => {
+    if (validHistoryMonth(event.target.value)) historyMonth = event.target.value;
+    historyDay = ""; historyLimit = 12; renderExecutionHistory(); refreshIcons();
+  });
   $("#mobileQuickForm").addEventListener("submit", handleMobileQuickAdd);
   $("#plannerProject").addEventListener("change", (event) => {
     plannerProjectId = event.target.value;
+    plannerSelectionInitialized = true;
+    uiConfig.plannerProjectId = plannerProjectId;
+    saveUiConfig();
     $("#plannerForm").reset();
     renderPlanner();
     refreshIcons();
+  });
+  $("#plannerHistoryMonth").addEventListener("change", (event) => {
+    plannerHistoryMonth = event.target.value;
+    renderPlannerHistory();
   });
   $("#plannerForm").addEventListener("submit", handlePlannerSubmit);
   $("#plannerForm").addEventListener("input", () => {
@@ -213,8 +229,29 @@ function handleDocumentClick(event) {
   if (action === "choose-next") chooseNextTask(id);
   if (action === "start-task") startTask(id);
   if (action === "quest-start") startQuest(id);
+  if (action.startsWith("history-")) {
+    if (action === "history-prev" || action === "history-next") {
+      const date = parseDate(`${historyMonth || monthKey(state.selectedDate)}-01`);
+      date.setMonth(date.getMonth() + (action === "history-prev" ? -1 : 1));
+      const nextMonth = monthKey(toISO(date));
+      if (validHistoryMonth(nextMonth)) historyMonth = nextMonth;
+      historyDay = "";
+    }
+    if (action === "history-current") { historyMonth = monthKey(todayISO()); historyDay = ""; }
+    if (action === "history-day") historyDay = id;
+    if (action === "history-month-log") historyDay = "";
+    if (action === "history-undated") historyDay = "undated";
+    historyLimit = action === "history-more" ? historyLimit + 24 : 12;
+    renderExecutionHistory(); refreshIcons();
+    if (action === "history-day" && window.matchMedia?.("(max-width: 760px)").matches) {
+      $("#historyDayTitle").scrollIntoView({ block: "center", behavior: "smooth" });
+    }
+  }
   if (action === "open-plan") {
     plannerProjectId = id;
+    plannerSelectionInitialized = true;
+    uiConfig.plannerProjectId = id;
+    saveUiConfig();
     activeView = "planner";
     $("#plannerForm").reset();
     render();
@@ -222,6 +259,7 @@ function handleDocumentClick(event) {
   }
   if (action === "new-plan") {
     plannerProjectId = "";
+    plannerSelectionInitialized = true;
     $("#plannerForm").reset();
     $("#plannerForm").elements.projectId.value = "";
     renderPlanner();
@@ -250,6 +288,7 @@ function handleDocumentClick(event) {
   }
   if (action === "close-execution") $("#executionDialog").close();
   if (action === "undo" && undoAction) {
+    clearProgressCelebration();
     const undo = undoAction;
     undoAction = null;
     undo();
@@ -327,6 +366,7 @@ function handleDocumentChange(event) {
   if (routineToggle) {
     const before = gameProgress();
     setRoutineDone(routineToggle.dataset.routineToggle, state.selectedDate, routineToggle.checked);
+    if (!routineToggle.checked) clearProgressCelebration();
     if (saveAndRender() && routineToggle.checked) {
       const message = rewardMessage(before, gameProgress());
       if (message) { showNotice(message); celebrateProgress(before, gameProgress()); }
@@ -1342,7 +1382,7 @@ function loadUiConfig() {
     const raw = localStorage.getItem(UI_CONFIG_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      return { settingsOpen: Boolean(parsed.settingsOpen), hideQuests: Boolean(parsed.hideQuests), nextTaskId: String(parsed.nextTaskId || ""), nextTaskDate: String(parsed.nextTaskDate || "") };
+      return { settingsOpen: Boolean(parsed.settingsOpen), hideQuests: Boolean(parsed.hideQuests), nextTaskId: String(parsed.nextTaskId || ""), nextTaskDate: String(parsed.nextTaskDate || ""), plannerProjectId: String(parsed.plannerProjectId || "") };
     }
   } catch {
     localStorage.removeItem(UI_CONFIG_KEY);
@@ -2097,6 +2137,7 @@ function startTask(taskId) {
 }
 
 function setTaskDone(taskId, done) {
+  if (!done) clearProgressCelebration();
   const task = findTask(taskId);
   if (!task) return;
   const before = gameProgress();
@@ -2180,6 +2221,13 @@ function adventureStage(level) {
     steps: Array.from({ length: 5 }, (_, index) => ({ level: start + index, reached: start + index <= safeLevel, current: start + index === safeLevel })) };
 }
 
+function clearProgressCelebration() {
+  clearTimeout(celebrationTimer);
+  $("#growthSummary")?.classList?.remove("is-celebrating");
+  const popup = $("#questReward");
+  if (popup) popup.hidden = true;
+}
+
 function celebrateProgress(before, after) {
   const summary = $("#growthSummary");
   if (!summary?.classList) return;
@@ -2221,6 +2269,92 @@ function renderGameProgress() {
   $("#questEncouragement").textContent = achieved === 3 ? "今日のクエスト達成。ここで一区切りにしても大丈夫。" : achieved ? `${achieved} / 3 達成。自分のペースで。` : "今日は、ひとつできれば前進。";
   $("#achievementSummary").textContent = `実績コレクション ${progress.badges.filter((badge) => badge.value >= badge.target).length} / ${progress.badges.length}`;
   $("#achievementList").innerHTML = progress.badges.map((badge) => `<div class="achievement ${badge.value >= badge.target ? "is-earned" : ""}"><div class="medal"><i data-lucide="${badge.value >= badge.target ? badge.icon : "lock-keyhole"}" aria-hidden="true"></i></div><div><strong>${badge.title}</strong><span>${badge.unit} ${Math.min(badge.value, badge.target)} / ${badge.target}${badge.value >= badge.target ? " · 獲得済み" : ""}</span><progress value="${Math.min(badge.value, badge.target)}" max="${badge.target}" aria-label="${badge.title}の達成度"></progress></div></div>`).join("");
+  renderExecutionHistory();
+}
+
+function validHistoryMonth(month) {
+  return /^\d{4}-(0[1-9]|1[0-2])$/.test(month) && month >= "1900-01" && month <= "9998-12";
+}
+
+function validHistoryDate(date) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(date) && toISO(parseDate(date)) === date;
+}
+
+function executionRecords(cutoff = todayISO()) {
+  const records = [];
+  for (const task of state.tasks) {
+    if (task.status !== "完了") continue;
+    const date = validHistoryDate(task.completedAt) ? task.completedAt : "";
+    if (date && date > cutoff) continue;
+    records.push({ key: `task:${task.id}`, type: "task", date, title: task.title,
+      projectId: task.projectId, quadrant: task.quadrant, xp: task.quadrant === "q2" ? 30 : 20 });
+  }
+  for (const [date, entries] of Object.entries(state.routineLog)) {
+    if (!validHistoryDate(date) || date > cutoff) continue;
+    for (const [id, status] of Object.entries(entries)) {
+      if (status !== "完了") continue;
+      const routine = state.routines.find((item) => item.id === id);
+      records.push({ key: `routine:${date}:${id}`, type: "routine", date,
+        title: routine?.title || "削除済みの日課", projectId: "", quadrant: "", xp: 5 });
+    }
+  }
+  return records.sort((a, b) => b.date.localeCompare(a.date) || a.type.localeCompare(b.type) || a.key.localeCompare(b.key));
+}
+
+function executionMonth(month, records = executionRecords()) {
+  if (!validHistoryMonth(month)) throw new Error("Invalid history month");
+  const first = `${month}-01`;
+  const end = parseDate(first);
+  end.setMonth(end.getMonth() + 1, 0);
+  const monthRecords = records.filter((record) => record.date.startsWith(`${month}-`));
+  const days = Array.from({ length: end.getDate() }, (_, index) => {
+    const date = addDays(first, index);
+    const entries = monthRecords.filter((record) => record.date === date);
+    return { date, tasks: entries.filter((record) => record.type === "task").length,
+      routines: entries.filter((record) => record.type === "routine").length, xp: entries.reduce((sum, record) => sum + record.xp, 0) };
+  });
+  return { days, records: monthRecords, offset: (parseDate(first).getDay() + 6) % 7,
+    tasks: monthRecords.filter((record) => record.type === "task").length,
+    q2: monthRecords.filter((record) => record.quadrant === "q2").length,
+    routines: monthRecords.filter((record) => record.type === "routine").length,
+    activeDays: days.filter((day) => day.xp > 0).length,
+    xp: monthRecords.reduce((sum, record) => sum + record.xp, 0) };
+}
+
+function renderExecutionHistory() {
+  if (!historyMonth) historyMonth = monthKey(state.selectedDate);
+  const records = executionRecords();
+  const month = executionMonth(historyMonth, records);
+  const undated = records.filter((record) => !record.date);
+  $("#historyMonth").value = historyMonth;
+  $("#historyMonth").min = "1900-01";
+  $("#historyMonth").max = "9998-12";
+  $("#historyLifetime").textContent = `これまでに タスク ${records.filter((record) => record.type === "task").length}件・日課 ${records.filter((record) => record.type === "routine").length}回を達成`;
+  $("#historyStats").innerHTML = [["circle-check", "タスク完了", month.tasks, "件"], ["compass", "第2象限", month.q2, "件"], ["repeat-2", "日課を実行", month.routines, "回"], ["footprints", "行動した日", month.activeDays, "日"]].map(([icon, title, value, unit]) => `<div><span><i data-lucide="${icon}"></i>${title}</span><strong>${value}<small>${unit}</small></strong></div>`).join("");
+  $("#historyCalendar").innerHTML = Array.from({length: month.offset}, () => `<span class="history-day-blank" aria-hidden="true"></span>`).join("") + month.days.map((day) => {
+    const count = day.tasks + day.routines;
+    const future = day.date > todayISO();
+    return `<button type="button" class="history-day ${count ? "has-activity" : ""} ${day.date === todayISO() ? "is-today" : ""}" data-action="history-day" data-id="${day.date}" aria-pressed="${historyDay === day.date}" aria-label="${day.date}、タスク${day.tasks}件、日課${day.routines}回、${day.xp} XP" ${future ? "disabled" : ""}><span>${Number(day.date.slice(-2))}</span><strong>${count ? `${count}<small>完了</small>` : ""}</strong><span class="history-day-dots">${day.tasks ? `<i class="task-key"></i>` : ""}${day.routines ? `<i class="routine-key"></i>` : ""}</span></button>`;
+  }).join("");
+  const visible = historyDay === "undated" ? undated : historyDay ? month.records.filter((record) => record.date === historyDay) : month.records;
+  $("#historyDayTitle").textContent = historyDay === "undated" ? "日付未記録の完了" : historyDay ? `${formatMonthDay(historyDay)}の達成` : `${formatMonthLabel(historyMonth)}の達成`;
+  $("#historyDayXP").textContent = `${visible.length}件 · ${visible.reduce((sum, record) => sum + record.xp, 0)} XP`;
+  $("#historyLog").innerHTML = visible.length ? visible.slice(0, historyLimit).map((record) => {
+    const project = state.projects.find((item) => item.id === record.projectId);
+    return `<article class="history-log-item ${record.type}"><span class="history-log-check"><i data-lucide="${record.type === "task" ? "check" : "repeat-2"}"></i></span><div><strong>${escapeHtml(record.title)}</strong><span>${record.date ? formatMonthDay(record.date) : "完了日未記録"} · ${record.type === "routine" ? "日課" : escapeHtml(quadrantMeta[record.quadrant]?.label || "タスク")}${project ? ` · ${escapeHtml(project.name)}` : ""}</span></div><b>+${record.xp}<small>XP</small></b></article>`;
+  }).join("") : `<div class="history-empty"><i data-lucide="footprints"></i><p>${historyDay === "undated" ? "日付未記録の完了はありません" : "この期間の完了記録はまだありません"}</p></div>`;
+  $("#historyMore").hidden = visible.length <= historyLimit;
+  $("#historyUndated").textContent = `日付未記録 ${undated.length}件`;
+  $("#historyUndated").hidden = !undated.length;
+  $("#historyUndated").setAttribute("aria-pressed", String(historyDay === "undated"));
+  $("[data-action='history-month-log']").setAttribute("aria-pressed", String(!historyDay));
+  const groups = new Map();
+  for (const record of records.filter((record) => record.type === "task")) groups.set(record.projectId, (groups.get(record.projectId) || 0) + 1);
+  $("#historyProjects").innerHTML = [...groups].sort((a, b) => b[1] - a[1]).map(([id, count]) => {
+    const project = state.projects.find((item) => item.id === id);
+    const total = state.tasks.filter((task) => task.projectId === id).length;
+    return `<div class="history-project"><div><strong>${escapeHtml(project?.name || (id ? "削除済みの目的" : "目的なし"))}</strong><span>累計 ${count} / ${total}件 完了</span></div><progress value="${count}" max="${Math.max(1, total)}" aria-label="${escapeAttr(project?.name || "目的なし")}のタスク達成度"></progress></div>`;
+  }).join("") || `<p class="empty-state">完了したタスクはまだありません</p>`;
 }
 
 function openMobileQuickAdd() {
@@ -2335,6 +2469,9 @@ function handlePlannerSubmit(event) {
     }
     const project = savePlannerPlan(plannerFormValues(form));
     plannerProjectId = project.id;
+    plannerSelectionInitialized = true;
+    uiConfig.plannerProjectId = project.id;
+    saveUiConfig();
     form.elements.projectId.value = project.id;
     const task = event.submitter?.value === "action" ? createPlannerAction(project) : null;
     if (saveAndRender(task ? "第2象限のアクションを保存しました" : "プランを保存しました")) {
@@ -2347,15 +2484,22 @@ function handlePlannerSubmit(event) {
 
 function renderPlanner() {
   const form = $("#plannerForm");
+  if (!plannerSelectionInitialized && hasStoredState && state.projects.length && !form.elements.name.value) {
+    plannerProjectId = initialPlannerProjectId(state.projects, uiConfig.plannerProjectId);
+    plannerSelectionInitialized = true;
+  }
   const project = state.projects.find((item) => item.id === plannerProjectId);
   const select = $("#plannerProject");
   select.innerHTML = `<option value="">新しい目的</option>${state.projects.map((item) => `<option value="${escapeAttr(item.id)}">${escapeHtml(item.name)}</option>`).join("")}`;
   select.value = project?.id || "";
   $("#plannerMonthLabel").textContent = `${formatMonthLabel(monthKey(state.selectedDate))}の目標`;
   $("#plannerWeekLabel").textContent = `${formatMonthDay(plannerWeek(state.selectedDate))}からの週の目標`;
+  $("#plannerLegacyNotes").hidden = true;
   if (project) {
     try {
-      const { plan } = readPlannerNotes(project.notes);
+      const { plan, legacyNotes } = readPlannerNotes(project.notes);
+      $("#plannerLegacyText").textContent = String(legacyNotes || "");
+      $("#plannerLegacyNotes").hidden = !legacyNotes;
       const values = { projectId: project.id, name: project.name, purpose: project.purpose, ...Object.fromEntries(plannerFields.map((key) => [key, plan[key] || ""])),
         annual: plan.annualGoals?.[state.selectedDate.slice(0, 4)] || "",
         monthly: plan.monthlyGoals?.[monthKey(state.selectedDate)] || "", weekly: plan.weeklyGoals?.[plannerWeek(state.selectedDate)] || "" };
@@ -2379,6 +2523,52 @@ function renderPlanner() {
   });
   $("#plannerTodayGoals").hidden = !goals.length;
   $("#plannerTodayGoalList").innerHTML = goals.map(({project: item, monthly, weekly}) => `<div class="planner-goal-row"><div><strong>${escapeHtml(item.name)}</strong>${monthly ? `<p><span>今月</span>${escapeHtml(monthly)}</p>` : ""}${weekly ? `<p><span>今週</span>${escapeHtml(weekly)}</p>` : ""}</div><button class="icon-only" type="button" data-action="open-plan" data-id="${escapeAttr(item.id)}" title="${escapeAttr(item.name)}のプランを開く" aria-label="${escapeAttr(item.name)}のプランを開く"><i data-lucide="arrow-up-right"></i></button></div>`).join("");
+  renderPlannerHistory();
+}
+
+function initialPlannerProjectId(projects, preferredId) {
+  return (projects.find((project) => project.id === preferredId) ||
+    projects.find((project) => String(project.notes || "").startsWith(PLANNER_PREFIX)) || projects[0])?.id || "";
+}
+
+function plannerSavedRecords() {
+  const records = [];
+  for (const [month, text] of Object.entries(state.monthlyGoals)) {
+    if (validHistoryMonth(month) && String(text).trim()) records.push({ date: `${month}-01`, month, type: "月間目標", title: "全体の月間目標", text: String(text) });
+  }
+  const reviewLabels = { mainGoal: "最重要目標", reviewDone: "できたこと", reviewGap: "計画との差", reviewNext: "次への改善" };
+  for (const [date, review] of Object.entries(state.dailyReviews)) {
+    if (!validHistoryDate(date) || !review || typeof review !== "object") continue;
+    for (const [key, label] of Object.entries(reviewLabels)) {
+      if (String(review[key] || "").trim()) records.push({ date, month: monthKey(date), type: "日次記録", title: `${formatMonthDay(date)} ${label}`, text: String(review[key]) });
+    }
+  }
+  for (const project of state.projects) {
+    try {
+      const { plan } = readPlannerNotes(project.notes);
+      for (const [key, type] of [["annualGoals", "年間目標"], ["monthlyGoals", "月間目標"], ["weeklyGoals", "週間目標"]]) {
+        const entries = plan[key];
+        if (!entries || Array.isArray(entries) || typeof entries !== "object") continue;
+        for (const [period, text] of Object.entries(entries)) {
+          const date = key === "annualGoals" ? `${period}-01-01` : key === "monthlyGoals" ? `${period}-01` : period;
+          if (!validHistoryDate(date) || !String(text || "").trim()) continue;
+          records.push({ date, month: key === "annualGoals" ? `${period}年` : monthKey(date), type, title: project.name, text: String(text), projectId: project.id });
+        }
+      }
+    } catch { /* A malformed project must not hide unrelated historical goals. */ }
+  }
+  return records.sort((a, b) => b.date.localeCompare(a.date) || a.type.localeCompare(b.type));
+}
+
+function renderPlannerHistory() {
+  const records = plannerSavedRecords();
+  const months = [...new Set(records.map((record) => record.month))];
+  if (!months.includes(plannerHistoryMonth)) plannerHistoryMonth = months[0] || "";
+  $("#plannerHistoryCount").textContent = `${records.length}件`;
+  $("#plannerHistoryMonth").innerHTML = months.length ? months.map((month) => `<option value="${escapeAttr(month)}">${month.endsWith("年") ? escapeHtml(month) : formatMonthLabel(month)}</option>`).join("") : `<option value="">記録なし</option>`;
+  $("#plannerHistoryMonth").value = plannerHistoryMonth;
+  $("#plannerHistoryMonth").disabled = !months.length;
+  $("#plannerHistoryRecords").innerHTML = records.filter((record) => record.month === plannerHistoryMonth).map((record) => `<article class="planner-history-record"><span>${record.type}</span><strong>${escapeHtml(record.title)}</strong><p>${escapeHtml(record.text)}</p></article>`).join("") || `<p class="empty-state">保存済みの目標・振り返りはまだありません</p>`;
 }
 
 function startQuest(id) {
