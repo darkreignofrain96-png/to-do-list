@@ -36,12 +36,105 @@
   box-sizing: border-box;
 }
 
+[hidden] { display: none !important; }
+
 body {
   margin: 0;
   min-height: 100vh;
   color: var(--ink);
   background: #fff;
   font-size: 15px;
+}
+
+.progress-hub { padding: 18px 22px 12px; border-top: 1px solid var(--line-soft); border-bottom: 1px solid var(--line); background: #fbfdfc; }
+.progress-heading, .progress-bottom { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.progress-heading h2 { margin: 3px 0 0; font-size: 18px; }
+.progress-eyebrow { font-size: 12px; color: var(--muted); }
+.progress-toggle { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); }
+.progress-toggle input { accent-color: var(--teal); width: 16px; height: 16px; }
+.growth-summary { display: grid; grid-template-columns: 44px auto minmax(140px, 1fr) auto; gap: 16px; align-items: center; padding: 16px 0; }
+.level-emblem { width: 44px; height: 44px; border: 1px solid #b6dccc; color: #237552; background: #e7f4ec; display: grid; place-items: center; border-radius: 8px; }
+.level-emblem svg { width: 26px; height: 26px; }
+.growth-level, .daily-xp { display: flex; flex-direction: column; gap: 3px; }
+.growth-level strong { font-size: 22px; font-variant-numeric: tabular-nums; }
+.growth-level span, .daily-xp span { font-size: 12px; color: var(--muted); }
+.daily-xp { text-align: right; min-width: 75px; }
+.daily-xp strong { color: var(--teal); font-size: 22px; font-variant-numeric: tabular-nums; }
+.growth-meter { max-width: 540px; width: 100%; justify-self: center; }
+.growth-meter > div { display: flex; gap: 8px; justify-content: space-between; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+.growth-meter progress { display: block; width: 100%; height: 8px; border: 0; border-radius: 4px; overflow: hidden; accent-color: #268568; background: #e2ece7; }
+.growth-meter progress::-webkit-progress-bar { background: #e2ece7; }
+.growth-meter progress::-webkit-progress-value { background: #268568; transition: width 300ms ease; }
+.growth-meter progress::-moz-progress-bar { background: #268568; }
+.daily-quests { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.quest-item { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 12px; border: 1px solid var(--line); background: white; padding: 13px 14px; border-radius: 6px; min-height: 88px; }
+.quest-item > svg { width: 22px; color: #426a9f; }
+.quest-item:nth-child(2) > svg { color: #a16a10; }
+.quest-item:nth-child(3) > svg { color: #b24968; }
+.quest-item h3 { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+.quest-item p { font-size: 12px; color: var(--muted); margin: 4px 0; }
+.quest-reward { color: #46637c; font-size: 11px; font-weight: 600; }
+.quest-item.is-complete { border-color: #a8d4be; background: #f0f9f3; }
+.quest-item.is-complete > svg, .quest-complete { color: #24704b; }
+.quest-complete { font-size: 12px; font-weight: 700; }
+.progress-bottom { margin-top: 13px; }
+.progress-bottom > span { color: var(--muted); font-size: 12px; }
+.activity-week { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--muted); }
+.activity-week strong { color: var(--ink); margin-left: 5px; }
+.activity-days { display: flex; gap: 5px; }
+.activity-day { display: flex; align-items: center; justify-content: center; gap: 3px; width: 42px; height: 26px; background: #edf0f2; border-radius: 4px; font-size: 11px; }
+.activity-day svg { width: 12px; height: 12px; }
+.activity-day.is-active { color: #16663f; background: #d8f1e1; }
+.achievement-details { margin-top: 10px; }
+.achievement-details summary { display: flex; align-items: center; gap: 7px; cursor: pointer; width: fit-content; color: var(--muted); font-size: 12px; padding: 5px 0; list-style: none; }
+.achievement-details summary svg { width: 15px; height: 15px; }
+.achievement-details summary::-webkit-details-marker { display: none; }
+.achievement-details[open] summary > svg:last-child { transform: rotate(180deg); }
+.achievement-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 20px; padding: 14px 0; }
+.achievement { display: flex; align-items: center; gap: 12px; padding: 8px 0; color: #75808c; }
+.achievement > svg { flex-shrink: 0; width: 26px; height: 26px; }
+.achievement > div { display: grid; gap: 4px; }
+.achievement strong { font-size: 13px; }
+.achievement span { font-size: 11px; }
+.achievement.is-earned > svg { color: #a47116; }
+.achievement.is-earned strong { color: var(--ink); }
+.xp-rules { font-size: 12px; color: var(--muted); margin: 0 0 8px; line-height: 1.7; }
+.sprint-band { display: flex; align-items: center; gap: 20px; padding: 12px 22px; border-bottom: 1px solid var(--line-soft); background: #fff; }
+.sprint-label { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+.sprint-label > svg { width: 20px; flex-shrink: 0; color: var(--muted); }
+.sprint-label > div { min-width: 0; display: grid; gap: 4px; }
+.sprint-label strong { font-size: 13px; }
+.sprint-label span { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sprint-clock { font-size: 25px; font-weight: 600; font-variant-numeric: tabular-nums; width: 80px; flex-shrink: 0; text-align: center; }
+.sprint-controls { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.sprint-controls select { width: 80px; min-height: 36px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 5px; background: white; color: var(--ink); }
+.is-celebrating .level-emblem { animation: progress-achieved 850ms ease-out; }
+@keyframes progress-achieved { 0% { transform: scale(1); } 35% { transform: scale(1.12) rotate(-7deg); background: #f8e6a7; } 100% { transform: scale(1); } }
+@media (max-width: 1000px) {
+  .daily-quests { gap: 8px; }
+  .quest-item { gap: 8px; padding: 12px 10px; grid-template-columns: minmax(0, 1fr) auto; }
+  .quest-item > svg { display: none; }
+}
+@media (max-width: 640px) {
+  .progress-hub { padding: 14px 16px 10px; }
+  .growth-summary { grid-template-columns: 36px minmax(0, 1fr) auto; gap: 10px; padding: 12px 0; }
+  .level-emblem { width: 36px; height: 36px; }
+  .growth-meter { grid-column: 1 / -1; grid-row: 2; max-width: none; }
+  .daily-quests { grid-template-columns: 1fr; gap: 6px; }
+  .quest-item { grid-template-columns: 22px minmax(0, 1fr) auto; min-height: 72px; padding: 10px 12px; }
+  .quest-item > svg { display: block; }
+  .quest-item p { display: inline; margin-right: 8px; }
+  .quest-item h3 { margin-bottom: 4px; }
+  .activity-week { gap: 8px; }
+  .activity-day { width: 33px; }
+  .achievement-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .sprint-band { display: grid; grid-template-columns: minmax(0, 1fr) 80px; gap: 10px; padding: 12px 16px; }
+  .sprint-controls { grid-column: 1 / -1; justify-content: flex-end; }
+  .progress-toggle { font-size: 11px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .is-celebrating .level-emblem { animation: none; }
+  .growth-meter progress::-webkit-progress-value { transition: none; }
 }
 
 button,

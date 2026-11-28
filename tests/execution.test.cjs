@@ -122,3 +122,96 @@ test('storage failure never reports success', () => {
   assert.match(run(`document.querySelector('#saveStatus').textContent`), /\u4fdd\u5b58\u306b\u5931\u6557/);
   assert.match(run(`document.querySelector('#actionNoticeText').textContent`), /\u4fdd\u5b58\u3067\u304d\u307e\u305b\u3093/);
 });
+
+test('XP is derived once per completion and undo/recompletion cannot farm rewards', () => {
+  const { run, json } = app();
+  run(`seed('first'); seed('future', 'q2'); setTaskDone('first', true); setTaskDone('first', true);`);
+  assert.equal(run('gameProgress().totalXP'), 20);
+  run(`setTaskDone('future', true);`);
+  assert.equal(run('gameProgress().totalXP'), 50);
+  assert.deepEqual(json('gameProgress().quests.map(q => q.done)'), [true, true, false]);
+  run(`setTaskDone('first', false); setTaskDone('first', true);`);
+  assert.equal(run('gameProgress().totalXP'), 50);
+  run(`undoAction();`);
+  assert.equal(run('gameProgress().totalXP'), 30);
+});
+
+test('routine XP is idempotent, includes history and does not punish rest days', () => {
+  const { run, json } = app();
+  run(`setRoutineDone('r1', '2026-09-20', true); setRoutineDone('r1', '2026-09-20', true);
+    setRoutineDone('r1', '2026-09-21', true); setRoutineDone('r2', '2026-09-21', true);`);
+  assert.equal(run('gameProgress().totalXP'), 15);
+  assert.equal(run('gameProgress().dailyXP'), 10);
+  assert.equal(json('gameProgress().week').filter(d => d.xp > 0).length, 2);
+  run(`state.selectedDate = '2026-09-25';`);
+  assert.equal(run('gameProgress().totalXP'), 15);
+  assert.equal(run('gameProgress().dailyXP'), 0);
+  run(`setRoutineDone('r2', '2026-09-21', false);`);
+  assert.equal(run('gameProgress().totalXP'), 10);
+});
+
+test('game calculation is read-only and rewards survive GAS and spreadsheet round-trips', () => {
+  const { run, json } = app();
+  run(`seed('one'); seed('two', 'q2'); setTaskDone('one', true); setTaskDone('two', true);
+    state.routines = [normalizeRoutine({id:'r1', title:'Walk'})];
+    setRoutineDone('r1', '2026-09-21', true);
+    const originalState = JSON.stringify(state); const originalProgress = gameProgress();`);
+  assert.equal(run('JSON.stringify(state) === originalState'), true);
+  const expected = json('originalProgress');
+  run(`state = normalizeGasState({state:JSON.parse(JSON.stringify(state))});`);
+  assert.deepEqual(json('gameProgress()'), expected);
+  run(`state = stateFromWorkbookRows(buildSheetData());`);
+  assert.deepEqual(json('gameProgress()'), expected);
+});
+
+test('level thresholds and badges are deterministic; future entries do not award XP', () => {
+  const { run } = app();
+  run(`for(let i=0;i<5;i++){ seed('t'+i); setTaskDone('t'+i,true); }
+    seed('future'); setTaskStatus(findTask('future'), '\u5b8c\u4e86', '2999-01-01');
+    setRoutineDone('r1', '2999-01-01', true);`);
+  assert.equal(run('gameProgress().totalXP'), 100);
+  assert.equal(run('gameProgress().level'), 2);
+  assert.equal(run('gameProgress().levelXP'), 0);
+  assert.equal(run('gameProgress().badges[0].value >= gameProgress().badges[0].target'), true);
+  assert.equal(run(`gameProgress('2999-01-01').dailyXP`), 0);
+});
+
+test('timer uses wall-clock time and pause/resume survives reload without awarding XP', () => {
+  const { run } = app();
+  run(`renderSprint = () => {}; todayISO = () => '2026-09-21'; seed('one');
+    document.querySelector('#sprintDuration').value = '5'; startSprint();
+    const originalEnd = sprint.endsAt; startSprint();`);
+  assert.equal(run('sprint.endsAt === originalEnd'), true);
+  assert.equal(run('sprintRemaining(originalEnd - 1234)'), 1234);
+  assert.equal(run('sprintRemaining(originalEnd + 5000)'), 0);
+  run(`pauseSprint(); sprint = loadSprint();`);
+  assert.equal(run('sprint.status'), 'paused');
+  run(`startSprint(); sprint.endsAt = Date.now() - 1; updateSprint();`);
+  assert.equal(run('sprint.status'), 'finished');
+  assert.equal(run('gameProgress().totalXP'), 0);
+  assert.equal(run(`findTask('one').status`), '\u9032\u884c\u4e2d');
+  assert.equal(run(`findTask('one').progress`), 0);
+});
+
+test('timer cannot start for historical views and stops when its task completes', () => {
+  const { run } = app();
+  run(`renderSprint = () => {}; seed('one'); document.querySelector('#sprintDuration').value = '5';
+    todayISO = () => '2026-09-22'; startSprint();`);
+  assert.equal(run('sprint'), null);
+  run(`todayISO = () => '2026-09-21'; startSprint(); setTaskDone('one', true); updateSprint();`);
+  assert.equal(run('sprint'), null);
+  assert.equal(run('localStorage.getItem(SPRINT_KEY)'), null);
+});
+
+test('timer rejects malformed saved state and does not start when task save fails', () => {
+  const { run } = app();
+  for (const bad of ['null', '{}', '{"minutes":-5}', 'not-json']) {
+    run(`localStorage.setItem(SPRINT_KEY, ${JSON.stringify(bad)});`);
+    assert.equal(run('loadSprint()'), null);
+  }
+  run(`renderSprint = () => {}; todayISO = () => '2026-09-21'; seed('one');
+    document.querySelector('#sprintDuration').value = '5';
+    localStorage.setItem = () => { throw new Error('full'); }; startSprint();`);
+  assert.equal(run('sprint'), null);
+  assert.equal(run(`findTask('one').status`), '\u672a\u7740\u624b');
+});

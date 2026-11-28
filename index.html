@@ -4,10 +4,10 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>To do List | 日課・四象限・ガント</title>
-    <link rel="stylesheet" href="styles.css?v=20260921-2" />
+    <link rel="stylesheet" href="styles.css?v=20261128-1" />
     <script defer src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-    <script defer src="app.js?v=20261104-2"></script>
+    <script defer src="app.js?v=20261128-1"></script>
     <script defer src="site-tools.js?v=20261104-2"></script>
   </head>
   <body>
@@ -115,6 +115,34 @@
             </section>
 
             <section id="executionPanel" class="execution-panel" aria-label="今やる1件"></section>
+            <section class="sprint-band" aria-label="集中タイマー">
+              <div class="sprint-label"><i data-lucide="timer"></i><div><strong id="sprintLabel">小さく始める</strong><span id="sprintTask">今やる1件に集中</span></div></div>
+              <output id="sprintClock" class="sprint-clock" aria-label="残り時間">05:00</output>
+              <div class="sprint-controls">
+                <select id="sprintDuration" aria-label="集中する時間"><option value="5">5分</option><option value="15">15分</option><option value="25">25分</option></select>
+                <button id="sprintStart" class="primary-btn compact" type="button" data-action="sprint-start"><i data-lucide="play"></i><span>集中を始める</span></button>
+                <button id="sprintPause" class="icon-only" type="button" data-action="sprint-pause" title="タイマーを一時停止" aria-label="タイマーを一時停止" hidden><i data-lucide="pause"></i></button>
+                <button id="sprintReset" class="icon-only" type="button" data-action="sprint-reset" title="タイマーを終了" aria-label="タイマーを終了" hidden><i data-lucide="square"></i></button>
+              </div>
+              <span id="sprintAnnouncement" class="visually-hidden" role="status" aria-live="polite"></span>
+            </section>
+
+            <section class="progress-hub" aria-labelledby="progressTitle">
+              <div class="progress-heading">
+                <div><span class="progress-eyebrow">小さな前進を、積み重ねる</span><h2 id="progressTitle">今日のクエスト</h2></div>
+                <label class="progress-toggle"><input id="gameDetailsToggle" type="checkbox" checked />クエストを表示</label>
+              </div>
+              <div id="growthSummary" class="growth-summary"></div>
+              <div id="gameDetails">
+                <div id="dailyQuests" class="daily-quests"></div>
+                <div class="progress-bottom"><div id="activityWeek" class="activity-week"></div><span id="questEncouragement"></span></div>
+                <details id="achievementDetails" class="achievement-details">
+                  <summary><i data-lucide="award"></i><span id="achievementSummary">実績</span><i data-lucide="chevron-down"></i></summary>
+                  <div id="achievementList" class="achievement-list"></div>
+                  <p class="xp-rules">タスク完了 20 XP・第2象限は 30 XP・日課は1件1日 5 XP。保存された完了記録を集計します。取り消し・削除は再計算され、休んだ日による減点はありません。</p>
+                </details>
+              </div>
+            </section>
 
             <section class="metrics-row" aria-label="今日の状態">
               <div class="metric">

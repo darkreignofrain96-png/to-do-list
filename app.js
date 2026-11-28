@@ -5,6 +5,7 @@ const XLSX_DATE_OFFSET = 25569;
 const VERCEL_GAS_ENDPOINT = "/api/gas";
 const GAS_BASE_KEY = "ux-todo-list-tool-sync-base-v2";
 const GAS_LOCAL_BACKUP_KEY = "ux-todo-list-tool-before-cloud-load-v2";
+const SPRINT_KEY = "ux-todo-list-tool-sprint-v1";
 
 const quadrantMeta = {
   q1: {
@@ -60,6 +61,8 @@ let gasBaseline = loadGasBaseline();
 let gasSyncBlocked = false;
 let gasLoadInFlight = false;
 let gasProxySpreadsheetId = "";
+let sprint = loadSprint();
+let celebrationTimer = null;
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
@@ -74,9 +77,17 @@ function init() {
   initialSyncReady = initializeAutomaticSync();
   setInterval(checkDateRollover, 60000);
   setInterval(refreshGasIfIdle, 60000);
+  setInterval(updateSprint, 1000);
 }
 
 function bindEvents() {
+  $("#gameDetailsToggle").addEventListener("change", (event) => {
+    uiConfig.hideQuests = !event.target.checked;
+    saveUiConfig();
+    renderGameProgress();
+    refreshIcons();
+  });
+  $("#sprintDuration").addEventListener("change", renderSprint);
   $("#selectedDate").addEventListener("change", (event) => {
     state.selectedDate = event.target.value || todayISO();
     saveAndRender();
@@ -181,6 +192,10 @@ function handleDocumentClick(event) {
   if (action === "add-to-today") addTaskToToday(id);
   if (action === "choose-next") chooseNextTask(id);
   if (action === "start-task") startTask(id);
+  if (action === "quest-start") startQuest(id);
+  if (action === "sprint-start") startSprint();
+  if (action === "sprint-pause") pauseSprint();
+  if (action === "sprint-reset") { sprint = null; persistSprint(); renderSprint(); }
   if (action === "pause-task") {
     const task = findTask(id);
     if (task) { task.status = "保留"; saveAndRender(); }
@@ -269,8 +284,12 @@ function handleDocumentClick(event) {
 function handleDocumentChange(event) {
   const routineToggle = event.target.closest("[data-routine-toggle]");
   if (routineToggle) {
+    const before = gameProgress();
     setRoutineDone(routineToggle.dataset.routineToggle, state.selectedDate, routineToggle.checked);
-    saveAndRender();
+    if (saveAndRender() && routineToggle.checked) {
+      const message = rewardMessage(before, gameProgress());
+      if (message) { showNotice(message); celebrateProgress(); }
+    }
   }
 
   const taskToggle = event.target.closest("[data-task-toggle]");
@@ -1282,7 +1301,7 @@ function loadUiConfig() {
     const raw = localStorage.getItem(UI_CONFIG_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      return { settingsOpen: Boolean(parsed.settingsOpen), nextTaskId: String(parsed.nextTaskId || ""), nextTaskDate: String(parsed.nextTaskDate || "") };
+      return { settingsOpen: Boolean(parsed.settingsOpen), hideQuests: Boolean(parsed.hideQuests), nextTaskId: String(parsed.nextTaskId || ""), nextTaskDate: String(parsed.nextTaskDate || "") };
     }
   } catch {
     localStorage.removeItem(UI_CONFIG_KEY);
@@ -1318,6 +1337,8 @@ function render() {
   renderExecutionPanel();
   renderCompletedTasks();
   renderExecutionDialog();
+  renderGameProgress();
+  renderSprint();
   renderQuadrants();
   renderGantt();
   refreshIcons();
@@ -2036,10 +2057,13 @@ function startTask(taskId) {
 function setTaskDone(taskId, done) {
   const task = findTask(taskId);
   if (!task) return;
+  const before = gameProgress();
   const previous = { status: task.status, progress: task.progress, completedAt: task.completedAt };
   setTaskStatus(task, done ? "完了" : "未着手", state.selectedDate);
   if (!saveAndRender()) return;
-  showNotice(done ? `完了：${task.title}` : `未完了に戻しました：${task.title}`, () => {
+  const reward = done ? rewardMessage(before, gameProgress()) : "";
+  if (reward) celebrateProgress();
+  showNotice(done ? `${reward ? `${reward} · ` : ""}完了：${task.title}` : `未完了に戻しました：${task.title}`, () => {
     const current = findTask(taskId);
     if (current) Object.assign(current, previous);
   });
@@ -2055,6 +2079,197 @@ function setTaskStatus(task, status, date) {
     if (wasDone || status === "未着手") task.progress = 0;
     task.completedAt = "";
   }
+}
+
+// Derive rewards from synced records, never from clicks or a second XP ledger.
+function gameProgress(date = state.selectedDate) {
+  const cutoff = todayISO();
+  const completed = state.tasks.filter((task) => task.status === "完了" && (!task.completedAt || task.completedAt <= cutoff));
+  const xpForTask = (task) => task.quadrant === "q2" ? 30 : 20;
+  const byDate = new Map();
+  for (const task of completed) {
+    if (task.completedAt) byDate.set(task.completedAt, (byDate.get(task.completedAt) || 0) + xpForTask(task));
+  }
+  let routineCount = 0;
+  let dailyRoutineCount = 0;
+  for (const [day, entries] of Object.entries(state.routineLog)) {
+    if (day > cutoff) continue;
+    const count = Object.values(entries).filter((value) => value === "完了").length;
+    routineCount += count;
+    if (day === date) dailyRoutineCount = count;
+    if (count) byDate.set(day, (byDate.get(day) || 0) + count * 5);
+  }
+  const totalXP = completed.reduce((sum, task) => sum + xpForTask(task), 0) + routineCount * 5;
+  const dailyTasks = completed.filter((task) => task.completedAt === date);
+  const importantCount = completed.filter((task) => task.quadrant === "q2").length;
+  const quests = [
+    { id: "first", icon: "flag", title: "まずは1件", detail: "タスクを1件完了", done: dailyTasks.length > 0, reward: "20 XP / 件" },
+    { id: "future", icon: "compass", title: "未来に投資", detail: "第2象限を1件完了", done: dailyTasks.some((task) => task.quadrant === "q2"), reward: "30 XP / 件" },
+    { id: "routine", icon: "repeat-2", title: "自分を整える", detail: "日課を1つ完了", done: dailyRoutineCount > 0, reward: "5 XP / 件" },
+  ];
+  const badges = [
+    { icon: "footprints", title: "最初の一歩", value: completed.length, target: 1, unit: "タスク" },
+    { icon: "layers", title: "前進の積み重ね", value: completed.length, target: 10, unit: "タスク" },
+    { icon: "trophy", title: "実行の達人", value: completed.length, target: 50, unit: "タスク" },
+    { icon: "compass", title: "未来の設計者", value: importantCount, target: 5, unit: "第2象限" },
+    { icon: "repeat-2", title: "日課の積み重ね", value: routineCount, target: 10, unit: "日課" },
+    { icon: "calendar-check", title: "7日の足跡", value: byDate.size, target: 7, unit: "活動日" },
+  ];
+  return {
+    totalXP, level: Math.floor(totalXP / 100) + 1, levelXP: totalXP % 100,
+    dailyXP: byDate.get(date) || 0, quests, badges,
+    week: dateWindow(date, 7).map((day) => ({ date: day, xp: byDate.get(day) || 0 })),
+  };
+}
+
+function rewardMessage(before, after) {
+  const gain = after.totalXP - before.totalXP;
+  if (gain <= 0) return "";
+  const unlocked = after.badges.filter((badge, i) => badge.value >= badge.target && before.badges[i].value < badge.target);
+  return [`+${gain} XP`, after.level > before.level ? `レベル ${after.level} に到達` : "一歩、前進しました", ...unlocked.map((badge) => `実績「${badge.title}」獲得`)].join(" · ");
+}
+
+function celebrateProgress() {
+  const summary = $("#growthSummary");
+  if (!summary?.classList) return;
+  clearTimeout(celebrationTimer);
+  summary.classList.remove("is-celebrating");
+  // Reset the short highlight so consecutive completions get distinct feedback.
+  void summary.offsetWidth;
+  summary.classList.add("is-celebrating");
+  celebrationTimer = setTimeout(() => summary.classList.remove("is-celebrating"), 900);
+}
+
+function renderGameProgress() {
+  const progress = gameProgress();
+  $("#gameDetailsToggle").checked = !uiConfig.hideQuests;
+  $("#gameDetails").hidden = Boolean(uiConfig.hideQuests);
+  $("#growthSummary").innerHTML = `<div class="level-emblem" aria-hidden="true"><i data-lucide="sprout"></i></div>
+    <div class="growth-level"><strong>Lv. ${progress.level}</strong><span>累計 ${progress.totalXP.toLocaleString()} XP</span></div>
+    <div class="growth-meter"><div><span>次のレベルまで ${100 - progress.levelXP} XP</span><strong>${progress.levelXP} / 100</strong></div><progress value="${progress.levelXP}" max="100" aria-label="次のレベルへの進捗"></progress></div>
+    <div class="daily-xp"><strong>+${progress.dailyXP}</strong><span>${state.selectedDate === todayISO() ? "今日" : formatMonthDay(state.selectedDate)}の XP</span></div>`;
+  $("#dailyQuests").innerHTML = progress.quests.map((quest) => `<article class="quest-item ${quest.done ? "is-complete" : ""}">
+    <i data-lucide="${quest.done ? "circle-check" : quest.icon}" aria-hidden="true"></i>
+    <div><h3>${quest.title}</h3><p>${quest.detail}</p><span class="quest-reward">${quest.reward}</span></div>
+    ${quest.done ? `<span class="quest-complete">達成</span>` : `<button class="icon-only" type="button" data-action="quest-start" data-id="${quest.id}" title="${quest.title}に取り組む" aria-label="${quest.title}に取り組む"><i data-lucide="arrow-right"></i></button>`}</article>`).join("");
+  const activeDays = progress.week.filter((day) => day.xp > 0).length;
+  $("#activityWeek").innerHTML = `<span>直近7日 <strong>${activeDays}日 前進</strong></span><div class="activity-days">${progress.week.map((day) => `<span class="activity-day ${day.xp ? "is-active" : ""}" title="${day.date}: ${day.xp} XP" aria-label="${day.date}: ${day.xp} XP"><span>${Number(day.date.slice(-2))}</span><i data-lucide="${day.xp ? "check" : "minus"}" aria-hidden="true"></i></span>`).join("")}</div>`;
+  const achieved = progress.quests.filter((quest) => quest.done).length;
+  $("#questEncouragement").textContent = achieved === 3 ? "今日のクエスト達成。ここで一区切りにしても大丈夫。" : achieved ? `${achieved} / 3 達成。自分のペースで。` : "今日は、ひとつできれば前進。";
+  $("#achievementSummary").textContent = `実績 ${progress.badges.filter((badge) => badge.value >= badge.target).length} / ${progress.badges.length}`;
+  $("#achievementList").innerHTML = progress.badges.map((badge) => `<div class="achievement ${badge.value >= badge.target ? "is-earned" : ""}"><i data-lucide="${badge.icon}" aria-hidden="true"></i><div><strong>${badge.title}</strong><span>${badge.unit} ${Math.min(badge.value, badge.target)} / ${badge.target}${badge.value >= badge.target ? " · 獲得済み" : ""}</span></div></div>`).join("");
+}
+
+function startQuest(id) {
+  if (id === "routine") {
+    const target = $("#routineList input:not(:checked)") || $("[data-action='toggle-routine-form']");
+    target?.scrollIntoView({ block: "center", behavior: "smooth" });
+    target?.focus({ preventScroll: true });
+    return;
+  }
+  const task = getFocusTasks().find((item) => item.status !== "保留" && (id !== "future" || item.quadrant === "q2"));
+  if (task) chooseNextTask(task.id);
+  else {
+    setEntryMode("existing");
+    $("#todayQuadrantPicker").value = id === "future" ? "q2" : "q1";
+    renderTodayTaskPicker();
+    $("#todayTaskPickerForm").scrollIntoView({ block: "center", behavior: "smooth" });
+    $("#todayTaskPicker").focus({ preventScroll: true });
+  }
+}
+
+function loadSprint() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SPRINT_KEY) || "null");
+    if (!saved || typeof saved.taskId !== "string" || ![5, 15, 25].includes(saved.minutes)
+      || !["running", "paused", "finished"].includes(saved.status)
+      || !Number.isFinite(saved.remaining) || saved.remaining < 0 || saved.remaining > saved.minutes * 60000
+      || !Number.isFinite(saved.endsAt) || saved.endsAt > Date.now() + saved.minutes * 60000) return null;
+    return saved;
+  } catch { return null; }
+}
+
+function persistSprint() {
+  try {
+    if (sprint) localStorage.setItem(SPRINT_KEY, JSON.stringify(sprint));
+    else localStorage.removeItem(SPRINT_KEY);
+  } catch { showNotice("タイマーはこの画面でのみ動作します。端末に記録できませんでした"); }
+}
+
+function sprintRemaining(now = Date.now()) {
+  return sprint ? Math.max(0, sprint.status === "running" ? sprint.endsAt - now : sprint.remaining) : 0;
+}
+
+function startSprint() {
+  if (sprint?.status === "running") return;
+  if (sprint?.status === "paused") {
+    sprint.endsAt = Date.now() + sprint.remaining;
+    sprint.status = "running";
+  } else {
+    const task = getNextTask();
+    if (!task || state.selectedDate !== todayISO()) return;
+    const minutes = Number($("#sprintDuration").value);
+    if (![5, 15, 25].includes(minutes)) return;
+    if (!flushPendingSave()) return;
+    const previous = { status: task.status, completedAt: task.completedAt };
+    task.status = "進行中";
+    task.completedAt = "";
+    if (!saveAndRender()) { Object.assign(task, previous); render(); return; }
+    sprint = { taskId: task.id, minutes, remaining: minutes * 60000, endsAt: Date.now() + minutes * 60000, status: "running" };
+  }
+  persistSprint();
+  renderSprint();
+  $("#sprintAnnouncement").textContent = "集中タイマーを開始しました";
+}
+
+function pauseSprint() {
+  if (sprint?.status !== "running") return;
+  sprint.remaining = sprintRemaining();
+  sprint.status = sprint.remaining ? "paused" : "finished";
+  persistSprint();
+  renderSprint();
+}
+
+function updateSprint() {
+  if (!sprint) return;
+  const task = findTask(sprint.taskId);
+  if (!task || task.status === "完了") {
+    sprint = null;
+    persistSprint();
+    renderSprint();
+    return;
+  }
+  if (sprint.status === "running" && sprintRemaining() === 0) {
+    sprint.status = "finished";
+    sprint.remaining = 0;
+    persistSprint();
+    $("#sprintAnnouncement").textContent = "集中時間が終了しました。ひと息つきましょう。タスクの完了は自分で選べます。";
+    renderSprint();
+  }
+  const seconds = Math.ceil(sprintRemaining() / 1000);
+  $("#sprintClock").textContent = `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+function renderSprint() {
+  const selected = getNextTask();
+  const task = sprint ? findTask(sprint.taskId) : selected;
+  const running = sprint?.status === "running";
+  const paused = sprint?.status === "paused";
+  const finished = sprint?.status === "finished";
+  $("#sprintLabel").textContent = running ? "集中タイム" : paused ? "ひと休み中" : finished ? "一区切り。ひと息つきましょう" : "小さく始める";
+  $("#sprintTask").textContent = task?.title || "今やる1件を選ぶ";
+  const duration = $("#sprintDuration");
+  if (sprint && !finished) duration.value = String(sprint.minutes);
+  duration.disabled = Boolean(sprint && !finished);
+  const start = $("#sprintStart");
+  start.hidden = running;
+  start.disabled = paused ? !task || task.status === "完了" : !selected || state.selectedDate !== todayISO();
+  start.innerHTML = `<i data-lucide="play"></i><span>${paused ? "再開" : finished ? "もう1セット" : "集中を始める"}</span>`;
+  $("#sprintPause").hidden = !running;
+  $("#sprintReset").hidden = !sprint;
+  const seconds = Math.ceil(sprint ? sprintRemaining() / 1000 : Number(duration.value || 5) * 60);
+  $("#sprintClock").textContent = `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+  refreshIcons();
 }
 
 function renderTodayAddButton(task) {
