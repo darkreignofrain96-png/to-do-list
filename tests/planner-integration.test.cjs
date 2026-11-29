@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { webcrypto } = require('node:crypto');
+const { webcrypto, createHash } = require('node:crypto');
 const read = name => fs.readFileSync(path.join(__dirname, '..', name), 'utf8');
 
 function sandbox() {
@@ -115,22 +115,37 @@ test('Excel export passes all ten sheets to SheetJS without mutating planner sta
 
 test('planner GAS retains ten readable sheets and chunked hidden data; rejects To do destination',()=>{
   const s=planner(), tables=new Map(), hidden=new Set();
-  const sheet=name=>({clearContents:()=>tables.set(name,[]),hideSheet:()=>hidden.add(name),getLastRow:()=>tables.get(name).length,getRange:()=>({setValues:rows=>tables.set(name,rows),getValues:()=>tables.get(name)})});
+  const sheet=name=>({clearContents:()=>tables.set(name,[]),hideSheet:()=>hidden.add(name),getLastRow:()=>tables.get(name).length,getLastColumn:()=>tables.get(name)[0]?.length||0,getMaxColumns:()=>100,getMaxRows:()=>10000,getRange:(r=1,c=1,h=1,w=1)=>({setValues:rows=>{const current=tables.get(name);rows.forEach((row,i)=>current[r-1+i]=row);},getValues:()=>tables.get(name)})});
   const ss={getSheetByName:name=>tables.has(name)?sheet(name):null,insertSheet:name=>{tables.set(name,[]);return sheet(name);}};
   s.context.LockService={getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})};
-  s.context.SpreadsheetApp={getActiveSpreadsheet:()=>ss};
+  s.context.SpreadsheetApp={getActiveSpreadsheet:()=>ss,flush(){}};
+  s.context.Utilities={DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'utf8'},computeDigest:(_,text)=>[...createHash('sha256').update(text).digest()]};
   s.context.ContentService={createTextOutput:text=>({text,setMimeType(){return this;}}),MimeType:{JSON:'json'}};
   s.run(read('planner/gas/Code.gs'));
   s.run(`state.goals.rinen='long'.repeat(6000);state.goals.vision='long'.repeat(6000);state.settings.apiToken='never cloud';`);
-  assert.equal(s.run(`doPost({postData:{contents:JSON.stringify({state,sheets:allSheets()})}}).text`),'ok');
+  assert.equal(s.run(`JSON.parse(doPost({postData:{contents:JSON.stringify({protocol:2,baseRevision:'empty',state,sheets:allSheets()})}}).text).ok`),true);
   assert.equal(tables.size,11);
   assert.ok(tables.get('_data').length>1);
   assert.ok(tables.get('_data').every(row=>row[0].length<=40000));
   assert.ok(hidden.has('_data'));
-  assert.equal(s.run(`JSON.parse(doGet().text).settings.apiToken`),'');
-  assert.equal(s.run(`JSON.parse(doGet().text).goals.rinen.length`),24000);
+  assert.equal(s.run(`JSON.parse(doGet().text).state.settings.apiToken`),'');
+  assert.equal(s.run(`JSON.parse(doGet().text).state.goals.rinen.length`),24000);
+  const snapshot=JSON.stringify(tables.get('_data'));
+  assert.equal(s.run(`JSON.parse(doPost({postData:{contents:JSON.stringify({protocol:2,baseRevision:'empty',state,sheets:allSheets()})}}).text).conflict`),true);
+  assert.equal(JSON.stringify(tables.get('_data')),snapshot);
+  assert.equal(s.run(`JSON.parse(doPost({postData:{contents:JSON.stringify({protocol:2,baseRevision:JSON.parse(doGet().text).revision,state,sheets:allSheets()})}}).text).ok`),true);
+  assert.ok(hidden.has('_history'));
+  assert.equal(JSON.parse(tables.get('_history')[0].slice(3).join('')).goals.rinen.length,24000);
+  const committed=JSON.stringify(tables.get('_data'));
+  const getSheet=ss.getSheetByName;
+  ss.getSheetByName=name=>name==='年間'?{...sheet(name),getRange:()=>({setValues(){throw new Error('write interrupted');}})}:getSheet(name);
+  assert.match(s.run(`doPost({postData:{contents:JSON.stringify({protocol:2,baseRevision:JSON.parse(doGet().text).revision,state,sheets:allSheets()})}}).text`),/write interrupted/);
+  assert.equal(JSON.stringify(tables.get('_data')),committed);
+  ss.getSheetByName=getSheet;
+  assert.match(s.run(`doPost({postData:{contents:JSON.stringify({state,sheets:allSheets()})}}).text`),/Reload/);
+  assert.equal(JSON.stringify(tables.get('_data')),committed);
   tables.set('Tasks',[['preserve']]);
-  assert.match(s.run(`doPost({postData:{contents:JSON.stringify({state,sheets:allSheets()})}}).text`),/wrong spreadsheet/);
+  assert.match(s.run(`doPost({postData:{contents:JSON.stringify({protocol:2,baseRevision:'empty',state,sheets:allSheets()})}}).text`),/Wrong spreadsheet/);
   assert.deepEqual(tables.get('Tasks'),[['preserve']]);
 });
 
@@ -146,14 +161,14 @@ function proxy(name, upstream = 'ok', env = {}) {
 }
 test('planner proxy never accepts a login HTML page as a successful save',async()=>{
   const s=planner();
-  const body=JSON.parse(s.run('JSON.stringify({state,sheets:allSheets()})'));
+  const body=JSON.parse(s.run('JSON.stringify({protocol:2,baseRevision:"empty",state,sheets:allSheets()})'));
   const p=proxy('save','<html>Sign in</html>',{PLANNER_GAS_URL:'https://script.google.com/macros/s/planner-fixture/exec'});
   await p.call({method:'POST',headers:{},body},p.response);
   assert.equal(p.response.code,502);
   assert.equal(p.response.body.ok,false);
 });
 test('planner proxy requires a separate configured URL and honors access token',async()=>{
-  const s=planner(),body=JSON.parse(s.run('JSON.stringify({state,sheets:allSheets()})'));
+  const s=planner(),body=JSON.parse(s.run('JSON.stringify({protocol:2,baseRevision:"empty",state,sheets:allSheets()})'));
   const p=proxy('save','ok',{GAS_WEB_APP_URL:'https://script.google.com/macros/s/todo/exec'});
   await p.call({method:'POST',headers:{},body},p.response);
   assert.equal(p.calls.length,0);
@@ -165,9 +180,9 @@ test('planner proxy requires a separate configured URL and honors access token',
 });
 test('planner proxy strips credentials, validates sheet names and reads saved state',async()=>{
   const s=planner();s.run(`state.settings.apiToken='private';`);
-  const body=JSON.parse(s.run('JSON.stringify({state,sheets:allSheets()})'));
+  const body=JSON.parse(s.run('JSON.stringify({protocol:2,baseRevision:"empty",state,sheets:allSheets()})'));
   const env={PLANNER_GAS_URL:'https://script.google.com/macros/s/planner/exec'};
-  const p=proxy('save','ok',env);
+  const p=proxy('save',JSON.stringify({protocol:2,ok:true,revision:'a'.repeat(64)}),env);
   await p.call({method:'POST',headers:{},body},p.response);
   assert.equal(p.response.code,200);
   assert.equal(JSON.parse(p.calls[0].options.body).state.settings.apiToken,'');
@@ -175,8 +190,82 @@ test('planner proxy strips credentials, validates sheet names and reads saved st
   const bad=proxy('save','ok',env);
   await bad.call({method:'POST',headers:{},body},bad.response);
   assert.equal(bad.calls.length,0);
-  const load=proxy('load',JSON.stringify(body.state),env);
+  const load=proxy('load',JSON.stringify({protocol:2,revision:'a'.repeat(64),state:body.state}),env);
   await load.call({method:'GET',headers:{}},load.response);
   assert.equal(load.response.code,200);
-  assert.equal(load.response.body.settings.apiToken,'');
+  assert.equal(load.response.body.state.settings.apiToken,'');
+});
+
+function cloudFixture(s, initial) {
+  let remote=JSON.parse(JSON.stringify(initial)), revision='a'.repeat(64), saves=0;
+  s.context.fetch=async(url,options={})=>{
+    if(options.method!=='POST') return {ok:true,json:async()=>({protocol:2,revision,state:remote})};
+    const body=JSON.parse(options.body);saves++;
+    if(body.baseRevision!==revision) return {ok:false,status:409};
+    remote=body.state;revision='b'.repeat(64);
+    return {ok:true,json:async()=>({ok:true,revision})};
+  };
+  return {get remote(){return remote;},get saves(){return saves;},change(fn){fn(remote);revision='c'.repeat(64);}};
+}
+test('startup loads existing cloud without writing blank defaults',async()=>{
+  const s=planner();const initial=JSON.parse(s.run('JSON.stringify(state)'));initial.goals.rinen='Existing';
+  const fixture=cloudFixture(s,initial);await s.run('syncNow()');
+  assert.equal(s.run('state.goals.rinen'),'Existing');assert.equal(fixture.saves,0);
+});
+test('automatic sync saves input and merges independent remote changes',async()=>{
+  const s=planner(),fixture=cloudFixture(s,JSON.parse(s.run('JSON.stringify(state)')));
+  await s.run('syncNow()');
+  s.run(`set('goals.rinen','Local input');`);fixture.change(remote=>remote.affirmation.text='Other device');
+  await s.run('syncNow()');
+  assert.equal(fixture.remote.goals.rinen,'Local input');assert.equal(fixture.remote.affirmation.text,'Other device');
+  assert.equal(s.run('state.affirmation.text'),'Other device');assert.equal(fixture.saves,1);
+});
+test('same field conflict stops automatic writes and preserves both snapshots',async()=>{
+  const s=planner(),fixture=cloudFixture(s,JSON.parse(s.run('JSON.stringify(state)')));
+  await s.run('syncNow()');s.run(`set('goals.rinen','Local');`);fixture.change(r=>r.goals.rinen='Remote');
+  await s.run('syncNow()');
+  assert.equal(fixture.saves,0);assert.equal(s.run('state.goals.rinen'),'Local');assert.equal(fixture.remote.goals.rinen,'Remote');
+  assert.ok(s.storage.get('achievementPlanner_v1_conflict_local'));assert.ok(s.storage.get('achievementPlanner_v1_conflict_cloud'));
+});
+test('unknown baseline with existing local changes never overwrites either version',async()=>{
+  const s=planner(),initial=JSON.parse(s.run('JSON.stringify(state)'));initial.goals.rinen='Cloud';
+  const fixture=cloudFixture(s,initial);s.run(`set('goals.rinen','Offline legacy');`);await s.run('syncNow()');
+  assert.equal(fixture.saves,0);assert.equal(s.run('state.goals.rinen'),'Offline legacy');
+});
+test('read failure and old GAS response cannot trigger a save',async()=>{
+  for(const result of [{ok:false,status:502},{ok:true,json:async()=>({goals:{}})}]){
+    const s=planner();let writes=0;s.run(`set('goals.rinen','Keep');`);
+    s.context.fetch=async(_,options)=>{if(options.method==='POST') writes++;return result;};
+    await s.run('syncNow()');assert.equal(writes,0);assert.equal(s.run('state.goals.rinen'),'Keep');
+  }
+});
+test('input during a save remains pending until the next acknowledgement',async()=>{
+  const s=planner(),fixture=cloudFixture(s,JSON.parse(s.run('JSON.stringify(state)')));
+  await s.run('syncNow()');s.run(`set('goals.rinen','First');`);
+  const fetch=s.context.fetch;let release,entered;
+  const posting=new Promise(resolve=>entered=resolve);
+  s.context.fetch=async(url,options)=>{if(options.method==='POST'){entered();await new Promise(resolve=>release=resolve);}return fetch(url,options);};
+  const pending=s.run('syncNow()');await posting;s.run(`set('goals.rinen','Second');`);release();await pending;
+  assert.equal(fixture.remote.goals.rinen,'First');assert.equal(s.run('state.goals.rinen'),'Second');
+  s.context.fetch=fetch;await s.run('syncNow()');assert.equal(fixture.remote.goals.rinen,'Second');
+});
+test('UI navigation does not change the content timestamp or send a cloud write',async()=>{
+  const s=planner(),fixture=cloudFixture(s,JSON.parse(s.run('JSON.stringify(state)')));
+  await s.run('syncNow()');const time=s.run('state.meta.updatedAt');s.run(`set('ui.tab','daily');`);
+  assert.equal(s.run('state.meta.updatedAt'),time);await s.run('syncNow()');assert.equal(fixture.saves,0);
+});
+test('a lost save response is recovered by comparing the latest cloud version',async()=>{
+  const s=planner(),fixture=cloudFixture(s,JSON.parse(s.run('JSON.stringify(state)')));
+  await s.run('syncNow()');s.run(`set('goals.rinen','Saved but timeout');`);
+  const fetch=s.context.fetch;s.context.fetch=async(url,options)=>{const response=await fetch(url,options);if(options.method==='POST')throw new Error('timeout');return response;};
+  await s.run('syncNow()');s.context.fetch=fetch;await s.run('syncNow()');
+  assert.equal(fixture.saves,1);assert.equal(s.run('syncRecord.base.goals.rinen'),'Saved but timeout');
+});
+test('proxy returns revision conflicts and rejects unsafe legacy saves',async()=>{
+  const s=planner(),body=JSON.parse(s.run('JSON.stringify({protocol:2,baseRevision:"empty",state,sheets:allSheets()})'));
+  const env={PLANNER_GAS_URL:'https://script.google.com/macros/s/planner/exec'};
+  const p=proxy('save',JSON.stringify({protocol:2,conflict:true}),env);
+  await p.call({method:'POST',headers:{},body},p.response);assert.equal(p.response.code,409);
+  delete body.baseRevision;const old=proxy('save','ok',env);
+  await old.call({method:'POST',headers:{},body},old.response);assert.equal(old.calls.length,0);
 });

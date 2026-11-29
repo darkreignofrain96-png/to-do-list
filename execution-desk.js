@@ -123,7 +123,21 @@ function applyPlannerCandidates(items, projectId) {
   return count;
 }
 
+function showPlannerPanel(open, scroll = false) {
+  const panel = document.getElementById("plannerBookPanel");
+  panel.hidden = !open;
+  document.querySelector(".workspace-with-planner").classList.toggle("planner-collapsed", !open);
+  document.getElementById("plannerPanelToggle").setAttribute("aria-expanded", String(open));
+  const frame = document.getElementById("plannerBookFrame");
+  if (!frame.getAttribute("src")) frame.src = frame.dataset.src;
+  if (open && scroll) panel.scrollIntoView({ behavior: "smooth", block: "start" });
+  try { localStorage.setItem("planner-panel-open", String(open)); } catch { /* Layout preference only. */ }
+}
+
 document.addEventListener("DOMContentLoaded", () => {
+  let panelOpen = true;
+  try { panelOpen = localStorage.getItem("planner-panel-open") !== "false"; } catch { /* Default visible. */ }
+  showPlannerPanel(panelOpen);
   // Keep the existing editing controls and history; move execution ahead of the large map.
   const layout = document.querySelector(".daily-layout");
   const history = document.querySelector(".progress-hub");
@@ -133,11 +147,10 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!button) return;
     const action = button.dataset.action;
     if (action === "open-planner-book") {
-      const frame = document.getElementById("plannerBookFrame");
-      if (!frame.getAttribute("src")) frame.src = frame.dataset.src;
-      document.getElementById("plannerBookDialog").showModal();
+      showPlannerPanel(true, true);
     }
-    if (action === "close-planner-book") document.getElementById("plannerBookDialog").close();
+    if (action === "toggle-planner-book") showPlannerPanel(document.getElementById("plannerBookPanel").hidden, true);
+    if (action === "close-planner-book") showPlannerPanel(false);
     if (action === "close-planner-import") document.getElementById("plannerImportDialog").close();
     if (action === "desk-start") {
       if (state.selectedDate !== todayISO()) { showNotice("今日の日付に戻してから始めてください"); return; }
@@ -175,7 +188,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!/^思考を現実化する手帳_\d{4}-\d{2}-\d{2}\.xlsx$/.test(filename) || !(buffer instanceof ArrayBuffer) || buffer.byteLength > 20000000) return;
       const url = URL.createObjectURL(new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
       const link = document.createElement("a"); link.href = url; link.download = filename;
-      document.getElementById("plannerBookDialog").append(link); link.click(); link.remove();
+      document.getElementById("plannerBookPanel").append(link); link.click(); link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 30000);
       return;
     }
@@ -199,7 +212,6 @@ document.addEventListener("DOMContentLoaded", () => {
     const count = applyPlannerCandidates(items, target);
     if (!saveAndRender()) { state = before; render(); document.getElementById("plannerImportStatus").textContent = "保存できなかったため追加を取り消しました"; return; }
     document.getElementById("plannerImportDialog").close();
-    document.getElementById("plannerBookDialog").close();
     showNotice(`${count}件を追加しました`);
   });
 });

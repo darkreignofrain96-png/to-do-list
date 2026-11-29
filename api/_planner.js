@@ -16,6 +16,7 @@ function gasUrl() {
   return url.href;
 }
 function validatePayload(data) {
+  if (data?.protocol !== 2 || typeof data.baseRevision !== 'string' || !/^(empty|[a-f0-9]{64})$/.test(data.baseRevision)) throw new Error('安全な同期のため画面を再読み込みしてください');
   if (!data || !data.state?.goals || !data.state?.meta || !Array.isArray(data.sheets) || data.sheets.length !== SHEETS.length) throw new Error('保存データが不正です');
   if (Buffer.byteLength(JSON.stringify(data), 'utf8') > 3000000) throw new Error('保存データが大きすぎます');
   const names = new Set();

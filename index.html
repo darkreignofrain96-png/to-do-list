@@ -4,10 +4,10 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>To do List | 日課・四象限・ガント</title>
-    <link rel="stylesheet" href="styles.css?v=20261129-3" />
+    <link rel="stylesheet" href="styles.css?v=20261129-4" />
     <script defer src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-    <script defer src="execution-desk.js?v=20261129-3"></script>
+    <script defer src="execution-desk.js?v=20261129-4"></script>
     <script defer src="app.js?v=20261129-3"></script>
     <script defer src="site-tools.js?v=20261104-2"></script>
   </head>
@@ -88,12 +88,14 @@
           <span>ガント</span>
         </button>
         <button type="button" data-view-button="planner"><i data-lucide="compass"></i><span>プラン</span></button>
+        <button id="plannerPanelToggle" type="button" data-action="toggle-planner-book" aria-expanded="true" aria-controls="plannerBookPanel"><i data-lucide="panel-right"></i><span>手帳</span></button>
         <button class="mobile-add-tab" type="button" data-action="open-quick-add" aria-label="タスクをすぐ追加">
           <i data-lucide="plus"></i><span>追加</span>
         </button>
       </nav>
 
-      <main>
+      <div class="workspace-with-planner">
+      <main id="todoWorkspace">
         <section id="todayView" class="view is-active" aria-labelledby="todayTitle">
           <div class="daily-layout">
             <section class="focus-band">
@@ -416,6 +418,11 @@
           <section class="planner-linked"><div class="section-heading"><h3>この目的のアクション</h3><button class="ghost-btn compact" type="button" data-action="plan-gantt"><i data-lucide="chart-no-axes-gantt"></i><span>ガントで見る</span></button></div><div id="plannerTasks"></div></section>
         </section>
       </main>
+      <aside id="plannerBookPanel" class="planner-book-panel" aria-label="思考を現実化する手帳">
+        <div class="planner-book-toolbar"><strong>手帳</strong><a class="ghost-btn compact" href="#todoWorkspace">To doへ</a><button class="icon-only" type="button" data-action="close-planner-book" aria-label="手帳を折りたたむ" title="手帳を折りたたむ"><i data-lucide="panel-right-close"></i></button></div>
+        <iframe id="plannerBookFrame" title="プランナーの10シート" data-src="planner.html?v=20261129-4"></iframe>
+      </aside>
+      </div>
     </div>
 
     <input id="spreadsheetInput" class="visually-hidden" type="file" accept=".xlsx,.xls,.xml,.json" />
@@ -425,10 +432,6 @@
       <button class="icon-only" type="button" data-action="dismiss-notice" title="通知を閉じる" aria-label="通知を閉じる"><i data-lucide="x"></i></button>
     </div>
 
-    <dialog id="plannerBookDialog" class="planner-book-dialog" aria-label="思考を現実化する手帳">
-      <div class="planner-book-toolbar"><strong>思考を現実化する手帳</strong><button class="icon-only" type="button" data-action="close-planner-book" aria-label="To doへ戻る" title="To doへ戻る"><i data-lucide="x"></i></button></div>
-      <iframe id="plannerBookFrame" title="プランナーの10シート" data-src="planner.html?v=20261129-3"></iframe>
-    </dialog>
     <dialog id="plannerImportDialog" class="settings-dialog" aria-labelledby="plannerImportTitle">
       <form id="plannerImportForm"><div class="dialog-head"><h2 id="plannerImportTitle">手帳からTo doへ反映</h2><button class="icon-only" type="button" data-action="close-planner-import" aria-label="反映をキャンセル"><i data-lucide="x"></i></button></div>
       <p>選んだ項目を追加します。既存の内容・完了記録は上書きしません。</p>

@@ -16,7 +16,9 @@ body{margin:0;font-family:"Hiragino Sans","Yu Gothic UI","Meiryo",sans-serif;bac
 #topbar{position:sticky;top:0;z-index:30;box-shadow:0 2px 8px rgba(0,0,0,.08);}
 header{background:var(--accent);color:#fff;padding:10px 14px;padding-top:calc(10px + env(safe-area-inset-top));display:flex;align-items:center;gap:10px;position:relative;}
 header h1{font-size:16px;margin:0;font-weight:700;white-space:nowrap;}
-#saveStatus{font-size:11px;opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:180px;}
+#saveStatus{font-size:12px;opacity:.95;white-space:normal;overflow-wrap:anywhere;}
+#sheetSelect{display:none;}
+@media(max-width:700px){#tabs{display:none!important;}#sheetSelect{display:block;width:calc(100% - 16px);margin:8px;}}
 header .spacer{flex:1;}
 #menuBtn{display:none;background:rgba(255,255,255,.18);color:#fff;border:none;border-radius:8px;padding:8px 14px;font-size:18px;line-height:1;cursor:pointer;}
 #headerActions{display:flex;gap:8px;}
@@ -158,13 +160,22 @@ textarea{resize:none;}
   </div>
 </header>
 <nav id="tabs"></nav>
+<select id="sheetSelect" aria-label="手帳のシート"></select>
 </div>
+<section id="syncNotice" role="status" hidden style="padding:12px;background:#fff3d6;color:#593b0b">
+  <p id="syncMessage"></p>
+  <button class="btn" id="syncRetry">再接続</button>
+  <button class="btn" id="syncBackup">端末の控えを書き出す</button>
+  <button class="btn" id="syncUseCloud" hidden>クラウド版を使う</button>
+</section>
 <main id="content"></main>
-<footer>入力内容はこのブラウザに自動保存されます。他の端末・ブラウザには引き継がれないため、定期的にバックアップ(設定タブ)やスプレッドシート送信をおすすめします。</footer>
+<footer>端末とスプレッドシートに自動保存 · 同時編集で競合した場合は保存を停止します</footer>
 <script>
 "use strict";
 /* ====================== 状態管理 ====================== */
 const KEY = "achievementPlanner_v1";
+const SYNC_KEY = KEY + "_sync_v2";
+let localLoadError = false;
 const FIELDS7 = ["健康","仕事・職業","家庭・人間関係","経済・財政","趣味・教養","社会(役割)","自己実現・能力開発"];
 const thisYear = new Date().getFullYear();
 function withIntegrationId(item){return {...item,integrationId:item.integrationId || crypto.randomUUID()};}
@@ -194,7 +205,7 @@ function load(){
     const raw = localStorage.getItem(KEY);
     if(!raw) return defaults();
     return restoreState(JSON.parse(raw));
-  }catch(e){ return defaults(); }
+  }catch(e){ localLoadError = true; return defaults(); }
 }
 function restoreState(value){
   if(!value || typeof value!=="object" || Array.isArray(value) || !value.goals) throw new Error("手帳形式のJSONではありません");
@@ -219,14 +230,18 @@ let state = load();
 let saveTimer = null;
 function persistLocal(){
   clearTimeout(saveTimer); saveTimer = null;
-  try{ localStorage.setItem(KEY, JSON.stringify(state)); setStatus("端末に保存済み"); return true; }
+  if(localLoadError){setStatus("端末データを読み取れません。上書きせず保護しています");return false;}
+  try{ localStorage.setItem(KEY, JSON.stringify(state)); return true; }
   catch(e){ setStatus("保存できません。JSONバックアップを取得してください"); return false; }
 }
-function scheduleSave(){
+function scheduleSave(dataChanged = true){
   clearTimeout(saveTimer);
-  state.meta = {...state.meta, updatedAt:new Date().toISOString()};
-  setStatus("入力中…");
-  saveTimer = setTimeout(persistLocal, 250);
+  if(dataChanged) state.meta = {...state.meta, updatedAt:new Date().toISOString()};
+  if(!persistLocal()) return;
+  if(dataChanged){
+    try{localStorage.setItem(draftKey,JSON.stringify(cloudCopy(state)));}catch(e){setStatus("控えを保存できません。空き容量を確認してください");return;}
+    setStatus("端末に保存済み · 同期待ち"); queueSync();
+  }
 }
 window.addEventListener("pagehide",()=>{if(saveTimer) persistLocal();});
 document.addEventListener("visibilitychange",()=>{if(document.hidden && saveTimer) persistLocal();});
@@ -238,7 +253,8 @@ function set(path,val){
   const ks = path.split("."); if(ks.some(k=>["__proto__","prototype","constructor"].includes(k))) return;
   let o = state;
   for(let i=0;i<ks.length-1;i++){ if(o[ks[i]]==null) o[ks[i]]={}; o=o[ks[i]]; }
-  o[ks[ks.length-1]] = val; scheduleSave();
+  o[ks[ks.length-1]] = val; scheduleSave(!path.startsWith("ui.") && !path.startsWith("settings."));
+  if(path.startsWith("settings.")){syncConflict=null;retryCount=0;queueSync();}
 }
 /* ====================== 日付ユーティリティ ====================== */
 function pad(n){ return String(n).padStart(2,"0"); }
@@ -480,11 +496,11 @@ function renderAffirmation(){
 
 function renderSettings(){
   return '<div class="card"><h2>スプレッドシート連携(Vercel API)</h2>'+
-  '<p class="hint">「スプレッドシートへ送信」で全データをGoogleスプレッドシートに保存し、「スプレッドシートから読込」でいつでも復元できます。アプリを開いたとき、スプレッドシート側が新しければ自動で読み込みを提案します(別のPC・ブラウザとのデータ引き継ぎにも使えます)。サーバー側の準備(スプレッドシートへのGAS設置と、VercelへのGAS URLの登録)はリポジトリのREADMEの手順を参照してください。</p>'+
+  '<p class="hint">自動同期：入力後・起動時・再接続時。競合時は両方の内容を残して停止します。</p>'+
   '<h3>APIのURL</h3>'+inp("settings.apiUrl","空欄 = このサイトと同じ場所(Vercelで開いている場合)")+
   '<p class="hint">Vercelで公開したページから使う場合は空欄のままでOK。パソコン上のHTMLファイルを直接開いて使う場合は、https://あなたのアプリ名.vercel.app を入力してください。</p>'+
-  '<h3>アクセストークン</h3>'+inp("settings.apiToken","Vercelの環境変数 ACCESS_TOKEN と同じ値","password")+
-  '<p class="hint">Vercel側で環境変数 ACCESS_TOKEN を設定した場合、同じ値を入力した人だけが読み書きできます(未設定なら空欄)。</p>'+
+  '<h3>アクセストークン</h3>'+inp("settings.apiToken","PLANNER_ACCESS_TOKEN と同じ値","password")+
+  '<p class="hint">接続先：この手帳専用のスプレッドシート</p>'+
   '<button class="btn" data-action="test-api">接続テスト</button>'+
   '<p class="hint">※データ本体はスプレッドシート内の隠しシート「_data」に保存されます(削除しないでください)。</p></div>'+
   '<div class="card"><h2>バックアップ</h2>'+
@@ -492,7 +508,7 @@ function renderSettings(){
   '<button class="btn" data-action="export-json">JSONバックアップを保存</button>'+
   '<button class="btn" data-action="import-json">JSONから復元</button>'+
   '<input type="file" id="jsonFile" accept=".json" style="display:none">'+
-  '<button class="btn danger" data-action="reset-all">全データを消去</button></div>';
+  '<button class="btn danger" data-action="reset-all">この端末のデータをリセット</button></div>';
 }
 
 function apiBase(){
@@ -529,6 +545,7 @@ function autoGrowAll(){
 }
 function render(){
   tabsEl.innerHTML = TABS.map(t=>'<button data-tab="'+t.id+'"'+(state.ui.tab===t.id?' class="active"':'')+'>'+t.label+'</button>').join("");
+  document.getElementById("sheetSelect").innerHTML=TABS.map(t=>'<option value="'+t.id+'"'+(state.ui.tab===t.id?' selected':'')+'>'+t.label+'</option>').join("");
   const tab = TABS.find(t=>t.id===state.ui.tab) || TABS[0];
   content.innerHTML = tab.render();
   content.querySelectorAll('table').forEach(table=>{ if(table.querySelector('.hdr')?.children.length>9) table.parentElement.classList.add('wide-table'); });
@@ -536,13 +553,14 @@ function render(){
   const act = tabsEl.querySelector(".active");
   if(act && typeof act.scrollIntoView === "function"){ try{ act.scrollIntoView({inline:"center", block:"nearest"}); }catch(e){} }
   const wp = document.getElementById("weekPicker");
-  if(wp) wp.addEventListener("change", e=>{ state.ui.week = mondayOf(new Date(e.target.value+"T00:00:00")); scheduleSave(); render(); });
+  if(wp) wp.addEventListener("change", e=>{ state.ui.week = mondayOf(new Date(e.target.value+"T00:00:00")); scheduleSave(false); render(); });
 }
 
 tabsEl.addEventListener("click", e=>{
   const b = e.target.closest("[data-tab]"); if(!b) return;
-  state.ui.tab = b.dataset.tab; scheduleSave(); render();
+  state.ui.tab = b.dataset.tab; scheduleSave(false); render();
 });
+document.getElementById("sheetSelect").addEventListener("change",e=>{state.ui.tab=e.target.value;scheduleSave(false);render();});
 
 content.addEventListener("input", e=>{
   const t = e.target, p = t.dataset.path; if(!p) return;
@@ -579,18 +597,15 @@ content.addEventListener("click", e=>{
   };
   if(add[a]){ add[a](); scheduleSave(); render(); return; }
   if(a==="test-api"){
-    const base = apiBase();
-    if(base===null){ alert("APIのURLを入力してください(ローカルファイルから使う場合は必須)。"); return; }
-    b.textContent = "確認中…"; b.disabled = true;
-    fetch(base+"/api/load",{headers:apiHeaders(false)})
-      .then(r=>{ b.textContent="接続テスト"; b.disabled=false; alert(r.ok ? "接続OK! スプレッドシートと通信できました。" : apiErrorMsg(r)); })
-      .catch(err=>{ b.textContent="接続テスト"; b.disabled=false; alert("接続できません: "+err.message); });
+    loadFromCloud(true,b);
     return;
   }
   if(a==="export-json") return exportJSON();
   if(a==="import-json") return document.getElementById("jsonFile").click();
   if(a==="reset-all"){
-    if(confirm("本当に全データを消去しますか? この操作は元に戻せません。\n(事前にJSONバックアップの保存をおすすめします)")){
+    if(confirm("この端末のデータをリセットしますか？クラウドは消去しません。端末の内容は控えに残します。")){
+      localStorage.setItem(KEY+"_before_reset",localStorage.getItem(KEY)||"{}");
+      syncStopped=true;clearTimeout(syncTimer);localStorage.removeItem(SYNC_KEY);
       localStorage.removeItem(KEY); state = defaults(); state.ui.tab="settings"; render();
       clearTimeout(saveTimer); saveTimer=null;
     }
@@ -762,64 +777,151 @@ function exportJSON(){
   a.download = "思考を現実化する手帳_バックアップ_"+ymd(new Date())+".json";
   a.click(); URL.revokeObjectURL(a.href);
 }
-function sendToCloud(btn){
-  const base = apiBase();
-  if(base===null){ alert("先に「⚙ 設定・保存」タブでAPIのURLを設定してください。"); state.ui.tab="settings"; render(); return; }
-  const o = btn.textContent; btn.textContent = "送信中…"; btn.disabled = true;
-  if(!persistLocal()){btn.textContent=o;btn.disabled=false;return;}
-  const cloudState = JSON.parse(JSON.stringify(state));
-  cloudState.settings = {apiUrl:"",apiToken:""};
-  fetch(base+"/api/save",{method:"POST",headers:apiHeaders(true),body:JSON.stringify({sheets:allSheets(),state:cloudState}),signal:AbortSignal.timeout(30000)})
-    .then(async res=>{
-      if(!res.ok) throw new Error(apiErrorMsg(res));
-      if(!(await res.json()).ok) throw new Error("保存完了を確認できませんでした");
-      btn.textContent="✓ 送信しました"; setTimeout(()=>{btn.textContent=o;btn.disabled=false;},2000);
-    })
-    .catch(err=>{ alert("送信に失敗しました: "+err.message); btn.textContent=o; btn.disabled=false; });
+const draftKey = KEY + "_draft_" + crypto.randomUUID();
+let syncTimer=null, syncInFlight=null, syncConflict=null, syncStopped=false, retryCount=0;
+let syncRecord=null;
+try { syncRecord=JSON.parse(localStorage.getItem(SYNC_KEY)||"null"); } catch(e) { /* Unknown baseline never permits a blind overwrite. */ }
+function cloudCopy(value){return {...JSON.parse(JSON.stringify(value)),settings:{apiUrl:"",apiToken:""}};}
+function dataPart(value){const copy=cloudCopy(value);delete copy.ui;delete copy.settings;delete copy.meta;return copy;}
+function stable(value){
+  if(Array.isArray(value)) return "["+value.map(stable).join(",")+"]";
+  if(value && typeof value==="object") return "{"+Object.keys(value).sort().map(k=>JSON.stringify(k)+":"+stable(value[k])).join(",")+"}";
+  return JSON.stringify(value);
 }
-
-function fmtTime(s){ return s ? new Date(s).toLocaleString("ja-JP") : "(日時不明)"; }
-
-function loadFromCloud(interactive, btn){
-  const base = apiBase();
-  if(base===null){
-    if(interactive){ alert("先に「⚙ 設定・保存」タブでAPIのURLを設定してください。"); state.ui.tab="settings"; render(); }
-    return;
-  }
-  let o; if(btn){ o = btn.textContent; btn.textContent = "読込中…"; btn.disabled = true; }
-  const restore = ()=>{ if(btn){ btn.textContent = o; btn.disabled = false; } };
-  const startVersion = state.meta && state.meta.updatedAt;
-  fetch(base+"/api/load",{headers:apiHeaders(false),signal:AbortSignal.timeout(30000)}).then(r=>{
-    if(!r.ok) throw new Error(apiErrorMsg(r));
-    return r.json();
-  }).then(cloud=>{
-    restore();
-    if((state.meta && state.meta.updatedAt)!==startVersion){if(interactive) alert("読込中に入力が変わりました。入力を保存してから再度読み込んでください。");return;}
-    if(!cloud || !cloud.goals){
-      if(interactive) alert("スプレッドシートに保存データがまだありません。\n先に「スプレッドシートへ送信」を実行してください。");
-      return;
+function same(a,b){return stable(a)===stable(b);}
+function mergeChanges(base,local,remote,path="",conflicts=[]){
+  if(same(local,remote)) return local;
+  if(same(local,base)) return remote;
+  if(same(remote,base)) return local;
+  const object=v=>v && typeof v==="object" && !Array.isArray(v);
+  if(object(base) && object(local) && object(remote)){
+    const result={};
+    for(const key of new Set([...Object.keys(base),...Object.keys(local),...Object.keys(remote)])){
+      if(["__proto__","constructor","prototype"].includes(key)) continue;
+      const value=mergeChanges(base[key],local[key],remote[key],path?path+"."+key:key,conflicts);
+      if(value!==undefined) result[key]=value;
     }
-    const cloudT = cloud.meta && cloud.meta.updatedAt;
-    const localT = state.meta && state.meta.updatedAt;
-    if(!interactive && (!cloudT || (localT && cloudT <= localT))) return; // 起動時: クラウドが新しい場合のみ提案
-    const msg = "スプレッドシートの保存データを読み込みますか?\n\n"+
-      "スプレッドシート側: "+fmtTime(cloudT)+"\nこの端末側: "+fmtTime(localT)+"\n\n"+
-      "※この端末の現在の内容は上書きされます。";
-    if(!confirm(msg)) return;
-    const keepUrl = state.settings.apiUrl, keepToken = state.settings.apiToken;
-    const restored=restoreState(cloud);
-    localStorage.setItem(KEY+"_before_restore",JSON.stringify(state));
-    state = restored;
-    if(!state.settings) state.settings = {};
-    if(!state.settings.apiUrl) state.settings.apiUrl = keepUrl;
-    if(!state.settings.apiToken) state.settings.apiToken = keepToken;
-    persistLocal(); render();
-    setStatus("✓ スプレッドシートから読み込みました");
-  }).catch(err=>{
-    restore();
-    if(interactive) alert("読み込みに失敗しました: "+err.message);
-  });
+    return result;
+  }
+  conflicts.push(path);return local;
 }
+function pristine(value){
+  const scrub=v=>Array.isArray(v)?v.map(scrub):v && typeof v==="object"?Object.fromEntries(Object.entries(v).filter(([k])=>k!=="integrationId").map(([k,v])=>[k,scrub(v)])):v;
+  return same(scrub(dataPart(value)),scrub(dataPart(defaults())));
+}
+function targetKey(){return apiBase()===null?null:(apiBase()||location.origin);}
+function rememberBase(remote,revision,target){
+  const next={target,revision,base:remote?cloudCopy(remote):null};
+  localStorage.setItem(SYNC_KEY,JSON.stringify(next));syncRecord=next;
+}
+function syncNotice(message,conflict=false){
+  document.getElementById("syncNotice").hidden=!message;
+  document.getElementById("syncMessage").textContent=message;
+  document.getElementById("syncUseCloud").hidden=!conflict;
+}
+function stopForConflict(remote,revision,target,paths){
+  localStorage.setItem(KEY+"_conflict_local",JSON.stringify(cloudCopy(state)));
+  localStorage.setItem(KEY+"_conflict_cloud",JSON.stringify(cloudCopy(remote)));
+  syncConflict={remote,revision,target};
+  setStatus("競合あり · 自動保存を停止");
+  syncNotice("端末とクラウドに異なる変更があります。両方を保持しました。端末の控えを取得してから選んでください。"+(paths.length?" 対象: "+paths.join(", "):""),true);
+}
+function applyCloudData(value){
+  if(same(dataPart(state),dataPart(value))) return;
+  localStorage.setItem(KEY+"_before_restore",JSON.stringify(cloudCopy(state)));
+  const active=content.querySelector(":focus"), path=active?.dataset.path;
+  const selection=active && [active.selectionStart,active.selectionEnd];
+  state=restoreState({...value,ui:state.ui,settings:state.settings});
+  if(!persistLocal()) throw new Error("端末に保存できないため同期を停止しました");
+  render();
+  if(path){const el=[...content.querySelectorAll("[data-path]")].find(el=>el.dataset.path===path);el?.focus();if(el?.setSelectionRange && selection[0]!=null) el.setSelectionRange(...selection);}
+}
+function queueSync(delay=1200){
+  clearTimeout(syncTimer);
+  if(syncStopped || syncConflict || localLoadError) return;
+  syncTimer=setTimeout(()=>syncNow(),delay);
+}
+async function syncNow(){
+  if(syncInFlight) return syncInFlight;
+  if(syncStopped || syncConflict || localLoadError) return;
+  const target=targetKey(), token=state.settings.apiToken;
+  if(target===null){setStatus("端末に保存済み · 接続先未設定");return;}
+  clearTimeout(syncTimer);
+  syncInFlight=(async()=>{
+    try{
+      setStatus("クラウドと確認中…");
+      const response=await fetch((apiBase()||"")+"/api/load",{headers:apiHeaders(false),cache:"no-store",signal:AbortSignal.timeout(30000)});
+      if(!response.ok) throw new Error(apiErrorMsg(response));
+      const result=await response.json();
+      if(target!==targetKey() || token!==state.settings.apiToken || syncStopped) return;
+      if(result.protocol!==2 || !/^(empty|[a-f0-9]{64})$/.test(result.revision) || (result.state!==null && !result.state?.goals)) throw new Error("安全な同期に対応した手帳GASへ更新してください");
+      const remote=result.state===null?null:restoreState(result.state), local=dataPart(state);
+      const baseline=syncRecord?.target===target?syncRecord:null;
+      if(remote){
+        let merged;
+        if(baseline?.base){
+          const conflicts=[];
+          merged=mergeChanges(dataPart(baseline.base),local,dataPart(remote),"",conflicts);
+          if(conflicts.length){stopForConflict(remote,result.revision,target,conflicts);return;}
+        }else if(same(local,dataPart(remote)) || pristine(state)) merged=dataPart(remote);
+        else {stopForConflict(remote,result.revision,target,[]);return;}
+        applyCloudData({...remote,...merged,meta:same(merged,dataPart(remote))?remote.meta:state.meta});
+      }else if(baseline?.base){
+        throw new Error("クラウドの保存データが見つかりません。端末データは保持し、自動送信を停止しています");
+      }
+      if(!persistLocal()) throw new Error("端末に保存できません");
+      rememberBase(remote,result.revision,target);
+      if((remote && same(dataPart(state),dataPart(remote))) || (!remote && pristine(state))){
+        retryCount=0;syncNotice("");setStatus("クラウド同期済み");return;
+      }
+      const sent=cloudCopy(state), sheets=allSheets();
+      setStatus("端末に保存済み · クラウドへ保存中…");
+      const saved=await fetch((apiBase()||"")+"/api/save",{method:"POST",headers:apiHeaders(true),body:JSON.stringify({protocol:2,baseRevision:result.revision,state:sent,sheets}),signal:AbortSignal.timeout(30000)});
+      if(target!==targetKey() || token!==state.settings.apiToken || syncStopped) return;
+      if(saved.status===409){retryCount++;if(retryCount<=3) queueSync(1000);throw new Error("別の端末の変更を確認しています。入力は端末に保持しています");}
+      if(!saved.ok) throw new Error(apiErrorMsg(saved));
+      const ack=await saved.json();
+      if(!ack.ok || !/^[a-f0-9]{64}$/.test(ack.revision)) throw new Error("保存完了を確認できませんでした");
+      rememberBase(sent,ack.revision,target);
+      retryCount=0;syncNotice("");
+      if(!same(dataPart(state),dataPart(sent))){setStatus("端末に保存済み · 続きの入力を同期待ち");queueSync();}
+      else setStatus("クラウド同期済み");
+    }catch(error){
+      if(!syncConflict){setStatus("端末の入力を保持 · 同期未完了");syncNotice(error.message);if(++retryCount<=3) queueSync(5000*retryCount);}
+    }finally{syncInFlight=null;}
+  })();
+  return syncInFlight;
+}
+async function loadFromCloud(interactive,btn){
+  if(interactive) retryCount=0;
+  const text=btn?.textContent;if(btn) btn.disabled=true;
+  try {await syncNow();} finally {if(btn){btn.disabled=false;btn.textContent=text;}}
+}
+function sendToCloud(btn){return loadFromCloud(true,btn);}
+document.getElementById("syncRetry").addEventListener("click",()=>{retryCount=0;syncNow();});
+document.getElementById("syncBackup").addEventListener("click",exportJSON);
+document.getElementById("syncUseCloud").addEventListener("click",()=>{
+  if(!syncConflict || syncConflict.target!==targetKey()) return;
+  if(!confirm("端末の入力を控えに残し、クラウド版を表示しますか？端末の控えは設定のJSON復元から戻せます。先に控えを書き出してください。")) return;
+  try{
+    const c=syncConflict;applyCloudData(c.remote);rememberBase(c.remote,c.revision,c.target);
+    syncConflict=null;syncNotice("");queueSync(0);
+  }catch(error){syncNotice(error.message,true);}
+});
+window.addEventListener("online",()=>{retryCount=0;queueSync(0);});
+window.addEventListener("focus",()=>queueSync(0));
+document.addEventListener("visibilitychange",()=>{if(!document.hidden) queueSync(0);});
+window.addEventListener("storage",event=>{
+  if(event.key!==KEY || !event.newValue) return;
+  try{
+    const other=restoreState(JSON.parse(event.newValue));
+    if(same(dataPart(other),dataPart(state))) return;
+    if(!syncRecord?.base || !same(dataPart(state),dataPart(syncRecord.base))){
+      localStorage.setItem(draftKey,JSON.stringify(cloudCopy(state)));syncStopped=true;
+      syncNotice("別のタブで手帳が編集されました。このタブの控えを取得し、編集するタブを1つにして再読み込みしてください。");setStatus("別タブの変更あり · 入力を保護");
+    }else queueSync(0);
+  }catch(e){syncStopped=true;syncNotice("別タブのデータを確認できません。同期を停止しました。");}
+});
 
 /* ====================== 起動 ====================== */
 function sendToTodo(){
@@ -836,7 +938,8 @@ function sendToTodo(){
   }},location.protocol==="file:" ? "*" : location.origin);
 }
 render();
-loadFromCloud(false); // スプレッドシート側が新しいときに読み込みを提案
+loadFromCloud(false); // Read and compare before any automatic cloud write.
+if(localLoadError){setStatus("端末データの読込エラー");syncNotice("端末データを読み取れないため上書き・同期を停止しました。ブラウザの保存データを消さず、復旧を依頼してください。");}
 </script>
 </body>
 </html>
