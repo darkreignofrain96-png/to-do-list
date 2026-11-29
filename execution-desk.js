@@ -155,7 +155,7 @@ function campArt(stage) {
   return `<svg class="camp-art" viewBox="0 0 84 58" aria-hidden="true" focusable="false" shape-rendering="crispEdges"><path fill="#806849" d="M2 37l37-13 43 11v7L44 57 2 45z"/><path fill="#669353" d="M2 35l37-14 43 12v5L44 53 2 41z"/><path fill="#a9ca75" d="M2 35l37-14 43 12-38 16z"/><path fill="#e8cf94" d="M17 37l14-7 25 5 7 5-7 3-7-6-16-3-10 5z"/><path fill="#47754f" d="M6 30l5-10 5 10h-3v5H9v-5zM68 30l5-12 5 12h-3v5h-4v-5z"/>${stage>=3?fort:""}${stage>=2?lodge:""}${stage>=1?tent:'<path stroke="#76573f" stroke-width="2" d="M30 38V22"/><path fill="#d65c55" d="M31 22h9l-3 3 3 2h-9z"/>'}<path fill="#9f573c" d="M43 42h8v3h-8z"/><path fill="#f39244" d="M43 42l3-7 2 3 2-2 1 6z"/></svg>`;
 }
 
-let campPage = 0;
+let cityRegion = null, citySelected = "";
 function campDays(records) {
   const days = new Map();
   for (const r of records) {
@@ -166,14 +166,57 @@ function campDays(records) {
   return [...days].sort(([a],[b])=>b.localeCompare(a)).map(([day,counts])=>({day,counts,stage:counts.filter(Boolean).length}));
 }
 
+// Group older days first and keep each overview small enough for touch targets.
+function cityBlocks(days) {
+  const slots=Math.min(16,days.length),blocks=[];
+  for(let i=0,start=0;i<slots;i++){
+    const end=start+Math.floor(days.length/slots)+(i<days.length%slots?1:0);
+    blocks.push(days.slice(start,end));start=end;
+  }
+  return blocks;
+}
+
+function cityPoint(i) {
+  const row=Math.floor(i/4),col=row%2?3-i%4:i%4;
+  return {x:46+col*84,y:41+row*66+(col%2?6:0)};
+}
+
+function cityLandscape(points,h,total) {
+  const road=points.map(({x,y},i)=>`${i?"L":"M"}${x} ${y+5}`).join(" ");
+  const trees=(x,y)=>`<g transform="translate(${x} ${y})"><path fill="#766849" d="M4 7h2v5H4z"/><path fill="#528967" d="M0 8l5-8 5 8z"/><path fill="#71a07b" d="M2 5l3-7 4 7z"/></g>`;
+  return `<svg viewBox="0 0 360 ${h}" preserveAspectRatio="none" aria-hidden="true" class="city-terrain"><defs><pattern id="city-grass" width="21" height="19" patternUnits="userSpaceOnUse"><path stroke="#bfd59c" d="M2 6h3m7 9h2"/></pattern></defs><rect width="360" height="${h}" fill="#dbe9be"/><rect width="360" height="${h}" fill="url(#city-grass)"/>
+    <path fill="none" stroke="#a2cbbd" stroke-width="17" d="M342 -8Q315 22 339 50T353 110T337 170T352 232T342 310"/><path fill="none" stroke="#8cc6d6" stroke-width="10" d="M342 -8Q315 22 339 50T353 110T337 170T352 232T342 310"/>
+    ${[0,1,2,3].flatMap(r=>[trees(6,r*66+10),trees(15,r*66+17),trees(235,r*66+6)]).join("")}
+    <path d="${road}" class="city-road-border"/><path d="${road}" class="city-road"/>
+    ${points.slice(1).map((b,i)=>{const a=points[i];return `<path fill="#8b6839" transform="translate(${(a.x+b.x)/2} ${(a.y+b.y)/2+5}) rotate(${Math.atan2(b.y-a.y,b.x-a.x)*180/Math.PI})" d="M-3-2.5L2 0l-5 2.5 1-2.5z"/>`;}).join("")}
+    ${total>=4?'<g transform="translate(80 57)"><ellipse rx="9" ry="5" fill="#829994"/><ellipse cy="-2" rx="7" ry="3" fill="#76c4d3"/><path stroke="#fff" fill="none" d="M0-2v-8m0 4q-4-5-5 0m5 0q4-5 5 0"/></g>':""}
+    ${total>=8?'<g transform="translate(249 61)"><path fill="#ca966a" d="M-5 2h10l2-12H-4z"/><path fill="#a45b49" d="M-7-10l6-6 7 6z"/><path stroke="#fffae5" stroke-width="3" d="M-7-17L6-4m-13 0L6-17"/></g>':""}
+    ${total>=16?'<g transform="translate(338 63) rotate(-15)"><path fill="#976b45" d="M-12-3h24v8h-24z"/><path stroke="#ead2ab" d="M-12-4h24m-24 8h24m-18-8v8m7-8v8"/></g>':""}</svg>`;
+}
+
 function renderCampMap(records) {
   const root=document.getElementById("campMap");
   if (!root) return;
-  const days=campDays(records), size=7, pages=Math.max(1,Math.ceil(days.length/size));
-  campPage=Math.min(campPage,pages-1);
-  root.innerHTML=`<div class="camp-map-head"><h3>拠点の足あと</h3><strong>累計 ${days.length} 拠点</strong></div>
-    ${days.length?`<ol class="camp-trail">${days.slice(campPage*size,(campPage+1)*size).map(({day,counts,stage})=>`<li><button type="button" data-action="camp-day" data-id="${day}" aria-label="${day}の${expeditionStages[stage].name}、達成${counts.reduce((a,b)=>a+b,0)}件の記録"><small>${day.slice(0,4)}</small><b>${day.slice(5).replace("-","/")}</b>${campArt(stage)}<span>${expeditionStages[stage].name}</span></button></li>`).join("")}</ol>`:'<p class="muted">タスクか日課を完了すると、その日の拠点が地図に残ります。</p>'}
-    ${pages>1?`<div class="camp-pages"><button type="button" class="ghost-btn" data-action="camp-newer" ${campPage===0?"disabled":""}>新しい拠点</button><span>${campPage+1} / ${pages}</span><button type="button" class="ghost-btn" data-action="camp-older" ${campPage===pages-1?"disabled":""}>以前の拠点</button></div>`:""}`;
+  const days=campDays(records).reverse(),total=days.length;
+  const header=`<div class="camp-map-head"><h3>冒険の街</h3><strong>累計 ${total} 拠点</strong></div>`;
+  if(!total){root.innerHTML=header+'<p>タスクか日課を完了すると、最初の拠点が建ちます。</p>';return;}
+  let visible=cityRegion?days.filter(d=>d.day>=cityRegion[0]&&d.day<=cityRegion[1]):days;
+  if(!visible.length){cityRegion=null;visible=days;}
+  const blocks=cityBlocks(visible),points=blocks.map((_,i)=>cityPoint(i)),h=22+66*Math.ceil(blocks.length/4);
+  const selected=visible.find(d=>d.day===citySelected)||visible.at(-1);
+  const latest=days.at(-1).day,first=days[0].day;
+  const next=[[4,"噴水広場"],[8,"風車"],[16,"川の橋"]].find(([n])=>total<n);
+  const nodes=blocks.map((block,i)=>{
+    const start=block[0].day,end=block.at(-1).day,group=block.length>1;
+    const stage=block.reduce((n,d)=>Math.max(n,d.stage),0);
+    const label=group?`${start}〜${end}の地区、${block.length}拠点`:`${start}の${expeditionStages[stage].name}`;
+    return `<button type="button" class="city-node ${end===latest?"is-latest":""}" style="left:${points[i].x/360*100}%;top:${points[i].y/h*100}%" data-action="${group?"city-region":"city-select"}" data-id="${start}" data-end="${end}" aria-label="${label}" ${group?"":`aria-pressed="${start===selected.day}"`}>${campArt(stage)}<b>${group?block.length+"拠点":start.slice(5).replace("-","/")}</b></button>`;
+  }).join("");
+  root.innerHTML=header+`<div class="city-atlas" style="aspect-ratio:360/${h}">${cityLandscape(points,h,total)}${nodes}</div>
+    <div class="city-key"><span>起点 ${first.replaceAll("-","/")}</span><span>最新 ${latest.replaceAll("-","/")}</span></div>
+    <p class="city-milestone">${next?`次の建設：${next[1]}（あと${next[0]-total}日分の拠点）`:"噴水広場・風車・川の橋が完成"}</p>
+    ${cityRegion?'<button type="button" class="ghost-btn" data-action="city-all">街全体に戻る</button>':""}
+    <div class="city-inspect"><div><strong>${selected.day} · ${expeditionStages[selected.stage].name}</strong><small>直近 ${selected.counts[0]}件　第二象限 ${selected.counts[1]}件　日課 ${selected.counts[2]}回</small></div><button type="button" class="ghost-btn" data-action="camp-day" data-id="${selected.day}">達成記録へ</button></div>`;
 }
 
 function renderRouteBoard(near = routeCandidates[0], future = routeCandidates[1]) {
@@ -291,7 +334,12 @@ document.addEventListener("DOMContentLoaded", () => {
       if(uiConfig.hideQuests) document.getElementById("gameDetailsToggle").click();
       document.getElementById("campMap").focus();
     }
-    if(action==="camp-older" || action==="camp-newer"){campPage=Math.max(0,campPage+(action==="camp-older"?1:-1));renderCampMap(executionRecords());document.getElementById("campMap").focus();}
+    if(["city-region","city-all","city-select"].includes(action)){
+      if(action==="city-select") citySelected=button.dataset.id;
+      else {cityRegion=action==="city-all"?null:[button.dataset.id,button.dataset.end];citySelected="";}
+      renderCampMap(executionRecords());
+      const map=document.getElementById("campMap");(map.querySelector('.city-node[aria-pressed="true"]')||map).focus({preventScroll:true});
+    }
     if(action==="camp-day"){historyMonth=button.dataset.id.slice(0,7);historyDay=button.dataset.id;historyLimit=20;renderExecutionHistory();refreshIcons();document.getElementById("historyDayTitle").scrollIntoView({block:"center"});}
     if(action==="route-choice"){
       routeChoice=button.dataset.route;renderActionDesk();refreshIcons();

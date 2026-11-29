@@ -65,6 +65,26 @@ test('q2 shows three visible rows per group, all overflow rows and independent e
   assert.match(html,/今日の予定の残り2件/);assert.match(html,/追加候補の残り2件/);
 });
 
+test('city districts preserve chronology and reach every day with at most sixteen targets',()=>{
+  const {run}=todo();
+  for(const n of [1,14,16,17,256,257,4000]){
+    assert.equal(run(`(()=>{const days=Array.from({length:${n}},(_,i)=>i);const visit=a=>{const b=cityBlocks(a);if(b.length>16)throw Error('overcrowded');return b.flatMap(c=>c.length===1?c:visit(c));};return visit(days).every((d,i)=>d===i)&&visit(days).length===days.length;})()`),true);
+  }
+  assert.equal(run('cityPoint(3).x===cityPoint(4).x && cityPoint(7).x===cityPoint(8).x'),true);
+});
+
+test('city overview connects oldest to latest and district navigation preserves recorded totals',()=>{
+  const {run}=todo();
+  run(`const records=Array.from({length:20},(_,i)=>({date:'2026-11-'+String(i+1).padStart(2,'0'),type:'routine'})).reverse();const root=document.getElementById('campMap');renderCampMap(records)`);
+  assert.match(run('root.innerHTML'),/累計 20 拠点/);
+  assert.match(run('root.innerHTML'),/data-id="2026-11-01" data-end="2026-11-02"/);
+  assert.match(run('root.innerHTML'),/class="city-road"/);
+  run("cityRegion=['2026-11-01','2026-11-16'];citySelected='2026-11-05';renderCampMap(records)");
+  assert.equal((run('root.innerHTML').match(/data-action="city-select"/g)||[]).length,16);
+  assert.match(run('root.innerHTML'),/2026-11-05 · 野営地/);
+  run('renderCampMap([])');assert.doesNotMatch(run('root.innerHTML'),/city-node/);
+});
+
 test('route chooser handles empty, historical and running states and escapes titles',()=>{
   const {run}=todo();
   run(`state.selectedDate=todayISO();routeChoice='future';const root=document.getElementById('routeBoard');const near={title:'Now',id:'a'},future={title:'<Later>',id:'b'};`);
