@@ -133,6 +133,37 @@ function deskTaskRow(task, candidate = false) {
   return `<div class="desk-item"><input type="checkbox" data-task-toggle="${escapeAttr(task.id)}" aria-label="${escapeAttr(task.title)}を完了"/><div><strong>${escapeHtml(task.title)}</strong><small>${escapeHtml(task.nextAction || taskDeadlineLabel(task))}</small></div><button class="icon-only" type="button" data-action="desk-start" data-id="${escapeAttr(task.id)}" title="${candidate ? "今日に追加して5分だけ始める" : "5分だけ始める"}" aria-label="${escapeAttr(task.title)}を5分だけ始める"><i data-lucide="play"></i></button></div>`;
 }
 
+let routeChoice = "";
+let routeCandidates = [];
+const expeditionStages = [
+  {name:"出発地点", icon:"compass"}, {name:"野営地", icon:"tent"},
+  {name:"前哨基地", icon:"house"}, {name:"完成した拠点", icon:"castle"}
+];
+
+function expeditionProgress(tasks, log, day) {
+  const finished = tasks.filter(task => task.status === "完了" && task.completedAt === day);
+  const future = finished.filter(task => task.quadrant === "q2").length;
+  const counts = [finished.length - future, future, Object.values(log[day] || {}).filter(v => v === "完了").length];
+  return {counts, stage:counts.filter(Boolean).length};
+}
+
+function renderRouteBoard(near = routeCandidates[0], future = routeCandidates[1]) {
+  const root = document.getElementById("routeBoard");
+  if (!root) return;
+  const day = state.selectedDate, historical = day !== todayISO();
+  const {counts,stage} = expeditionProgress(state.tasks,state.routineLog,day);
+  const selected = routeChoice || (near ? "near" : "future");
+  const task = selected === "future" ? future : near;
+  const active = sprint && sprint.status !== "finished";
+  const meta = expeditionStages[stage];
+  const gate = (key,label,icon) => `<button type="button" data-action="route-choice" data-route="${key}" aria-pressed="${selected===key}"><i data-lucide="${icon}"></i>${label}</button>`;
+  const stamps = ["直近の完了","第2象限の完了","日課の完了"].map((label,i)=>`<li class="${counts[i]?"lit":""}"><i data-lucide="${counts[i]?"circle-check":"circle"}"></i>${label}<b>${counts[i]}件</b></li>`).join("");
+  root.innerHTML = `<div class="route-scene"><span class="route-emblem"><i data-lucide="${meta.icon}"></i></span><div><small>今日の拠点 · ${stage}/3</small><h3>${meta.name}</h3></div><ol aria-label="拠点の達成条件">${stamps}</ol></div>
+    ${historical ? "" : active ? '<button type="button" class="ghost-btn" data-action="route-timer"><i data-lucide="timer"></i>集中タイマーへ</button>' : `<div class="route-choice" role="group" aria-label="次の5分の使い方">${gate("near","直近を進める","flag")}${gate("future","未来に投資","sprout")}</div><div class="route-launch"><div><small>${stage===3?"本日の拠点完成":"次の5分"} · ${selected==="future"?"第2象限":"直近のTo do"}</small><strong>${task?escapeHtml(task.title):"対象のタスクはありません"}</strong></div>${task?`<button type="button" class="primary-btn" data-action="desk-start" data-id="${escapeAttr(task.id)}"><i data-lucide="play"></i>5分始める</button>`:""}</div>`}`;
+  if (!historical && !active && !task) root.querySelector(".route-launch")?.insertAdjacentHTML("beforeend",
+    '<button type="button" class="ghost-btn" data-action="route-add"><i data-lucide="plus"></i>タスクを書く</button>');
+}
+
 function renderActionDesk() {
   renderPlannerToday();
   requestPlannerToday();
@@ -144,6 +175,8 @@ function renderActionDesk() {
   const project = selectedGrowthProject();
   const candidate = state.tasks.filter(task => task.quadrant === "q2" && task.status !== "完了" && task.status !== "保留" && !isFocusTask(task, state.selectedDate)).sort((a,b) => Number(b.projectId === project?.id) - Number(a.projectId === project?.id) || (a.order || 0) - (b.order || 0))[0];
   const routines = sortedRoutines();
+  routeCandidates = [near.find(t=>t.status!=="保留"), q2.find(t=>t.status!=="保留") || candidate];
+  renderRouteBoard();
   const done = routines.filter(item => isRoutineDone(item.id, state.selectedDate)).length;
   const ordered = [...routines.filter(item => !isRoutineDone(item.id, state.selectedDate)), ...routines.filter(item => isRoutineDone(item.id, state.selectedDate))];
   const routineRow = item => `<label class="desk-item desk-routine ${isRoutineDone(item.id, state.selectedDate) ? "is-done" : ""}"><input type="checkbox" data-routine-toggle="${escapeAttr(item.id)}" ${isRoutineDone(item.id, state.selectedDate) ? "checked" : ""}/><span><strong>${escapeHtml(item.title)}</strong><small>${item.estimateMinutes ? `${item.estimateMinutes}分` : escapeHtml(item.area || "日課")}</small></span></label>`;
@@ -207,8 +240,8 @@ function showPlannerPanel(open, scroll = false) {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-  let panelOpen = true;
-  try { panelOpen = localStorage.getItem("planner-panel-open") !== "false"; } catch { /* Default visible. */ }
+  let panelOpen = !window.matchMedia("(max-width: 1100px)").matches;
+  try { const pref=localStorage.getItem("planner-panel-open"); if(pref!==null) panelOpen=pref==="true"; } catch { /* Keep viewport default. */ }
   showPlannerPanel(panelOpen);
   // Keep the existing editing controls and history; move execution ahead of the large map.
   const layout = document.querySelector(".daily-layout");
@@ -218,6 +251,12 @@ document.addEventListener("DOMContentLoaded", () => {
     const button = event.target.closest("[data-action]");
     if (!button) return;
     const action = button.dataset.action;
+    if(action==="route-choice"){
+      routeChoice=button.dataset.route;renderActionDesk();refreshIcons();
+      document.querySelector(`[data-route="${routeChoice}"]`)?.focus({preventScroll:true});
+    }
+    if(action==="route-timer") document.getElementById("sprintClock").scrollIntoView({block:"center"});
+    if(action==="route-add") openTaskDialog("",{quadrant:routeChoice==="near"?"q1":"q2"});
     if (action === "planner-goal-open") { showPlannerPanel(true,true); postToPlanner("open",{tab:button.dataset.sheet,day:state.selectedDate}); }
     if (action === "planner-action-add") {
       const row=plannerToday?.actions.find(item=>item.key===button.dataset.key);
@@ -242,7 +281,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (state.selectedDate !== todayISO()) { showNotice("今日の日付に戻してから始めてください"); return; }
       if (sprint && sprint.status !== "finished") { showNotice("現在のタイマーを終了してから切り替えてください"); return; }
       const task = findTask(button.dataset.id);
-      if (!task || task.status === "完了") return;
+      if (!task || task.status === "完了" || task.status === "保留") return;
       const previous = JSON.parse(JSON.stringify(state));
       setTaskFocus(task, state.selectedDate, true);
       uiConfig.nextTaskId = task.id;
@@ -251,6 +290,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!saveAndRender()) { state = previous; render(); return; }
       document.getElementById("sprintDuration").value = "5";
       startSprint();
+      if(sprint?.taskId===task.id) document.getElementById("sprintClock").scrollIntoView({block:"center"});
     }
   });
   document.addEventListener("change", event => {

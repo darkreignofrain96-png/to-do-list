@@ -36,6 +36,26 @@ function planner() {
   return s;
 }
 
+test('expedition stages count distinct kinds, not repeats, and undo without storing rewards',()=>{
+  const {run}=todo();
+  run(`const day='2026-11-29',tasks=[],log={};const score=()=>expeditionProgress(tasks,log,day);const finish=(quadrant,date=day)=>tasks.push({quadrant,status:'完了',completedAt:date});`);
+  assert.equal(run('score().stage'),0);
+  run(`finish('q1');finish('q3');finish('q2','2026-11-28');`);assert.equal(run('score().stage'),1);
+  run(`finish('q2');log[day]={r:'完了'};`);assert.equal(run('score().stage'),3);
+  assert.deepEqual(Array.from(run('score().counts')),[2,1,1]);
+  run(`tasks.at(-1).status='未着手';delete log[day].r;`);assert.equal(run('score().stage'),1);
+});
+
+test('route chooser handles empty, historical and running states and escapes titles',()=>{
+  const {run}=todo();
+  run(`state.selectedDate=todayISO();routeChoice='future';const root=document.getElementById('routeBoard');const near={title:'Now',id:'a'},future={title:'<Later>',id:'b'};`);
+  assert.match(run('renderRouteBoard(near,null);root.innerHTML'),/対象のタスクはありません/);
+  assert.match(run('renderRouteBoard(near,future);root.innerHTML'),/&lt;Later&gt;/);
+  assert.doesNotMatch(run('root.innerHTML'),/data-id="a"/);
+  assert.match(run("sprint={status:'paused'};renderRouteBoard(near,future);root.innerHTML"),/route-timer/);
+  assert.doesNotMatch(run("state.selectedDate='2000-01-01';renderRouteBoard(near,future);root.innerHTML"),/desk-start|route-choice|route-timer/);
+});
+
 test('today goals use the displayed month, Monday week and day without creating empty records',()=>{
   const {run}=planner();
   run(`state.monthly['2026-11']={goal:'Month',top:'Priority'};state.weekly['2026-11-23']={goal:'Week'};state.daily['2026-11-29']={top:'Day',todos:[]};state.settings.apiToken='secret';`);

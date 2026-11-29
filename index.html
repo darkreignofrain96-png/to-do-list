@@ -4,11 +4,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>To do List | 日課・四象限・ガント</title>
-    <link rel="stylesheet" href="styles.css?v=20261129-5" />
+    <link rel="stylesheet" href="styles.css?v=20261129-6" />
     <script defer src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-    <script defer src="execution-desk.js?v=20261129-5"></script>
-    <script defer src="app.js?v=20261129-5"></script>
+    <script defer src="execution-desk.js?v=20261129-6"></script>
+    <script defer src="app.js?v=20261129-6"></script>
     <script defer src="site-tools.js?v=20261104-2"></script>
   </head>
   <body>
@@ -109,7 +109,8 @@
                 </div>
               </div>
 
-              <div class="today-goal-grid">
+              <section id="routeBoard" class="route-board" aria-label="今日の作戦"></section>
+              <details class="goal-note" open><summary>今月と今日の目標</summary><div class="today-goal-grid">
                 <label class="field monthly-goal-field">
                   <span>今月の目標 <strong id="monthlyGoalMonth"></strong></span>
                   <textarea id="monthlyGoal" rows="1" placeholder="今月、達成したいこと"></textarea>
@@ -118,13 +119,11 @@
                   <span>今日の最重要目標</span>
                   <input id="mainGoal" type="text" placeholder="今日もっとも前進させること" />
                 </label>
-              </div>
+              </div></details>
               <details id="plannerTodayGoals" class="planner-today-goals" hidden><summary>目的別の目標</summary><div id="plannerTodayGoalList"></div></details>
             </section>
 
-            <section id="plannerToday" class="planner-today" aria-label="手帳の目標と行動"></section>
             <section id="actionDesk" class="action-desk" aria-label="今日の実行ボード"></section>
-            <section id="goalCompanion" class="goal-companion" aria-label="目標とキャラクターの成長"></section>
             <section id="executionPanel" class="execution-panel" aria-label="今やる1件"></section>
             <section class="sprint-band" aria-label="集中タイマー">
               <div class="sprint-label"><i data-lucide="timer"></i><div><strong id="sprintLabel">小さく始める</strong><span id="sprintTask">今やる1件に集中</span></div></div>
@@ -138,6 +137,8 @@
               <span id="sprintAnnouncement" class="visually-hidden" role="status" aria-live="polite"></span>
             </section>
 
+            <section id="plannerToday" class="planner-today" aria-label="手帳の目標と行動"></section>
+            <section id="goalCompanion" class="goal-companion" aria-label="目標とキャラクターの成長"></section>
             <section class="progress-hub" aria-labelledby="progressTitle">
               <div class="progress-heading">
                 <div><span class="progress-eyebrow">YOUR ADVENTURE</span><h2 id="progressTitle">冒険の記録</h2></div>

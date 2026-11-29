@@ -2678,6 +2678,7 @@ function updateSprint() {
 }
 
 function renderSprint() {
+  if (typeof renderRouteBoard === "function") renderRouteBoard();
   const selected = getNextTask();
   const task = sprint ? findTask(sprint.taskId) : selected;
   const running = sprint?.status === "running";
