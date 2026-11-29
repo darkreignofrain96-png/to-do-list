@@ -186,7 +186,7 @@ function defaults(){
     history:{rows:[{age:"",year:"",kind:"過去",event:""},{age:"",year:"",kind:"未来",event:""}]},
     wish100:{items:Array.from({length:100},()=>({text:"",done:false}))},
     goals:{rinen:"",vision:"",fields:FIELDS7.map(n=>withIntegrationId({name:n,ideal:"",current:"",gap:"",goal:"",deadline:""}))},
-    primetime:{want:"",deadline:"",current:"",gap:"",tasks:[withIntegrationId({text:"",quadrant:"2",startBy:""})]},
+      primetime:{want:"",deadline:"",current:"",gap:"",tasks:[withIntegrationId({text:"",quadrant:"2",startBy:"",done:false})]},
     longterm:{startYear:thisYear,goals:["","","","","",""],top:"",
       profile:[{label:"自分の年齢",values:Array(10).fill("")},{label:"家族の年齢",values:Array(10).fill("")}],
       themes:[{name:"",image:"",keys:"",years:Array(10).fill("")}]},
@@ -242,6 +242,7 @@ function scheduleSave(dataChanged = true){
     try{localStorage.setItem(draftKey,JSON.stringify(cloudCopy(state)));}catch(e){setStatus("控えを保存できません。空き容量を確認してください");return;}
     setStatus("端末に保存済み · 同期待ち"); queueSync();
   }
+  publishTodaySnapshot();
 }
 window.addEventListener("pagehide",()=>{if(saveTimer) persistLocal();});
 document.addEventListener("visibilitychange",()=>{if(document.hidden && saveTimer) persistLocal();});
@@ -350,7 +351,7 @@ function renderGoals(){
 function renderPrime(){
   const qLabel = {"1":"第1象限(緊急×重要)","2":"第2象限(緊急でない×重要)","3":"第3象限(緊急×重要でない)","4":"第4象限(緊急でない×重要でない)"};
   const rows = state.primetime.tasks.map((t,i)=>
-    '<tr'+(t.quadrant==="2"?' class="q2"':'')+'><td data-label="やるべきこと">'+ta("primetime.tasks."+i+".text",1,"やるべきこと")+'</td>'+
+    '<tr'+(t.quadrant==="2"?' class="q2"':'')+'><td data-label="済">'+chk("primetime.tasks."+i+".done")+'</td><td data-label="やるべきこと">'+ta("primetime.tasks."+i+".text",1,"やるべきこと")+'</td>'+
     '<td data-label="分類" style="width:220px"><select data-path="primetime.tasks.'+i+'.quadrant">'+
       Object.keys(qLabel).map(q=>'<option value="'+q+'"'+(t.quadrant===q?' selected':'')+'>'+qLabel[q]+'</option>').join('')+'</select></td>'+
     '<td data-label="着手期日" style="width:120px">'+inp("primetime.tasks."+i+".startBy","着手期日","date")+'</td>'+
@@ -361,7 +362,7 @@ function renderPrime(){
   '<h3>現状</h3>'+ta("primetime.current",2)+'</div></div><h3>GAP</h3>'+ta("primetime.gap",2)+'</div>'+
   '<div class="card"><h2>やるべきことの分類(緊急度×重要度)</h2>'+
   '<p class="hint">成果を出す人は「緊急ではないが重要」な<b>第2象限</b>(黄色の行)に時間をかけています。第2象限のことは半年以内に実行、1か月以内に着手する予定に落とし込みます。優先事項の20%が成果の80%を生みます(パレートの法則)。</p>'+
-  '<div class="tblwrap rtable"><table><tr class="hdr"><th>やるべきこと</th><th>分類</th><th>着手期日</th><th></th></tr>'+rows+'</table></div>'+
+    '<div class="tblwrap rtable"><table><tr class="hdr"><th>済</th><th>やるべきこと</th><th>分類</th><th>着手期日</th><th></th></tr>'+rows+'</table></div>'+
   '<button class="btn" data-action="add-primetask">＋ 行を追加</button></div>';
 }
 
@@ -550,6 +551,7 @@ function render(){
   content.innerHTML = tab.render();
   content.querySelectorAll('table').forEach(table=>{ if(table.querySelector('.hdr')?.children.length>9) table.parentElement.classList.add('wide-table'); });
   autoGrowAll();
+  publishTodaySnapshot();
   const act = tabsEl.querySelector(".active");
   if(act && typeof act.scrollIntoView === "function"){ try{ act.scrollIntoView({inline:"center", block:"nearest"}); }catch(e){} }
   const wp = document.getElementById("weekPicker");
@@ -588,7 +590,7 @@ content.addEventListener("click", e=>{
   }
   const add = {
     "add-history": ()=>state.history.rows.push({age:"",year:"",kind:"未来",event:""}),
-    "add-primetask": ()=>state.primetime.tasks.push(withIntegrationId({text:"",quadrant:"2",startBy:""})),
+    "add-primetask": ()=>state.primetime.tasks.push(withIntegrationId({text:"",quadrant:"2",startBy:"",done:false})),
     "add-ltprofile": ()=>state.longterm.profile.push({label:"",values:Array(10).fill("")}),
     "add-lttheme": ()=>state.longterm.themes.push({name:"",image:"",keys:"",years:Array(10).fill("")}),
     "add-antheme": ()=>state.annual.themes.push({name:"",image:"",keys:"",months:Array(12).fill("")}),
@@ -663,8 +665,8 @@ function aoaPrime(){
   const q={"1":"第1象限","2":"第2象限","3":"第3象限","4":"第4象限"};
   return [["プライムタイムシート"],["実現したいこと",state.primetime.want],["期日",state.primetime.deadline],
     ["現状",state.primetime.current],["GAP",state.primetime.gap],[],
-    ["やるべきこと","分類","着手期日","連携ID"]]
-    .concat(state.primetime.tasks.map(t=>[t.text,q[t.quadrant]||"",t.startBy,t.integrationId||""]));
+    ["やるべきこと","分類","着手期日","連携ID","済"]]
+    .concat(state.primetime.tasks.map(t=>[t.text,q[t.quadrant]||"",t.startBy,t.integrationId||"",t.done?"✓":""]));
 }
 function aoaLongterm(){
   const y0=Number(state.longterm.startYear)||thisYear;
@@ -812,7 +814,7 @@ function pristine(value){
 function targetKey(){return apiBase()===null?null:(apiBase()||location.origin);}
 function rememberBase(remote,revision,target){
   const next={target,revision,base:remote?cloudCopy(remote):null};
-  localStorage.setItem(SYNC_KEY,JSON.stringify(next));syncRecord=next;
+  localStorage.setItem(SYNC_KEY,JSON.stringify(next));syncRecord=next;plannerReadConfirmed=true;
 }
 function syncNotice(message,conflict=false){
   document.getElementById("syncNotice").hidden=!message;
@@ -888,7 +890,7 @@ async function syncNow(){
       else setStatus("クラウド同期済み");
     }catch(error){
       if(!syncConflict){setStatus("端末の入力を保持 · 同期未完了");syncNotice(error.message);if(++retryCount<=3) queueSync(5000*retryCount);}
-    }finally{syncInFlight=null;}
+    }finally{syncInFlight=null;publishTodaySnapshot();}
   })();
   return syncInFlight;
 }
@@ -924,6 +926,55 @@ window.addEventListener("storage",event=>{
 });
 
 /* ====================== 起動 ====================== */
+let todoDisplayDate = "";
+let plannerReadConfirmed = false;
+function postToTodo(type,payload){
+  if(window.parent && window.parent!==window && location.protocol!=="file:") window.parent.postMessage({type:"achievement-planner:"+type,payload},location.origin);
+}
+function plannerActionRows(){
+  return state.primetime.tasks.map((row,index)=>({row,key:"prime:"+index,day:""})).concat(
+    Object.entries(state.daily).flatMap(([day,value])=>(value.todos||[]).map((row,index)=>({row,key:"daily:"+day+":"+index,day})))
+  );
+}
+function todaySnapshot(day){
+  const week=mondayOf(new Date(day+"T00:00:00")),month=day.slice(0,7);
+  const monthly=state.monthly[month]||{},weekly=state.weekly[week]||{},daily=state.daily[day]||{};
+  const rows=plannerActionRows();
+  const localOnly=["localhost","127.0.0.1"].includes(location.hostname)&&!state.settings.apiUrl&&!state.settings.apiToken;
+  return {day,week,month,ready:!syncStopped&&!syncConflict&&!localLoadError&&(localOnly||targetKey()===null||plannerReadConfirmed),goals:{monthly:monthly.goal||"",monthlyTop:monthly.top||"",weekly:weekly.goal||"",weeklyTop:weekly.top||"",daily:daily.top||""},
+    actions:rows.filter(item=>!item.day||item.day===day).filter(item=>String(item.row.text||"").trim()).map(({row,key,day})=>({key,day,id:row.integrationId||"",text:row.text,done:!!row.done,quadrant:row.quadrant||"1",pri:row.pri||"B",est:row.est||0})),
+    completions:rows.filter(item=>item.row.integrationId).map(({row})=>({id:row.integrationId,done:!!row.done}))};
+}
+function publishTodaySnapshot(){if(todoDisplayDate) postToTodo("today",todaySnapshot(todoDisplayDate));}
+function handleTodoMessage(message){
+  const p=message.payload||{};
+  if(message.type==="todo:request" && /^\d{4}-\d{2}-\d{2}$/.test(p.day)) {todoDisplayDate=p.day;publishTodaySnapshot();}
+  if(message.type==="todo:open" && ["monthly","weekly","daily","primetime"].includes(p.tab) && /^\d{4}-\d{2}-\d{2}$/.test(p.day)){
+    state.ui={...state.ui,tab:p.tab,day:p.day,month:p.day.slice(0,7),week:mondayOf(new Date(p.day+"T00:00:00"))};scheduleSave(false);render();
+  }
+  if(message.type==="todo:add" && ["today","q2"].includes(p.target) && p.day===todoDisplayDate){
+    const item=plannerActionRows().find(item=>item.key===p.key);
+    if(!item || item.row.text!==p.text || item.row.done || (item.day && item.day!==p.day)) return;
+    const before=item.row.integrationId;
+    if(!before){item.row.integrationId=crypto.randomUUID();scheduleSave();}
+    if(!persistLocal()){if(!before) delete item.row.integrationId;return;}
+    postToTodo("add",{...todaySnapshot(p.day).actions.find(row=>row.key===p.key),target:p.target,day:p.day});
+  }
+  if(message.type==="todo:completion" && typeof p.done==="boolean" && typeof p.expected==="boolean"){
+    const matches=plannerActionRows().filter(item=>item.row.integrationId===p.id);
+    let ok=false;
+    if(todaySnapshot(todoDisplayDate).ready && matches.length===1 && !!matches[0].row.done===p.expected){
+      const row=matches[0].row;row.done=p.done;
+      if(persistLocal()){scheduleSave();ok=true;render();}else row.done=p.expected;
+    }
+    postToTodo("completion-ack",{id:p.id,done:p.done,ok});publishTodaySnapshot();
+  }
+}
+window.addEventListener("message",event=>{
+  if(event.source!==window.parent || event.origin!==location.origin || !event.data) return;
+  handleTodoMessage(event.data);
+});
+postToTodo("ready",{});
 function sendToTodo(){
   if(window.parent===window){alert("To doツールの「プラン」から開くと反映できます。");return;}
   state.goals.fields=state.goals.fields.map(withIntegrationId);

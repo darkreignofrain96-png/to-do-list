@@ -36,6 +36,73 @@ function planner() {
   return s;
 }
 
+test('today goals use the displayed month, Monday week and day without creating empty records',()=>{
+  const {run}=planner();
+  run(`state.monthly['2026-11']={goal:'Month',top:'Priority'};state.weekly['2026-11-23']={goal:'Week'};state.daily['2026-11-29']={top:'Day',todos:[]};state.settings.apiToken='secret';`);
+  const before=run('JSON.stringify(state)');
+  const snapshot=JSON.parse(run(`JSON.stringify(todaySnapshot('2026-11-29'))`));
+  assert.equal(snapshot.goals.monthly,'Month');assert.equal(snapshot.goals.weekly,'Week');assert.equal(snapshot.goals.daily,'Day');
+  assert.equal(snapshot.week,'2026-11-23');assert.ok(!JSON.stringify(snapshot).includes('secret'));
+  run(`todaySnapshot('2026-12-01')`);assert.equal(run('JSON.stringify(state)'),before);
+});
+
+test('planner action addition persists a stable identity and rejects changed source text',()=>{
+  const {run,storage,context}=planner();const sent=[];
+  context.window.parent={postMessage:message=>sent.push(message)};
+  run(`render=()=>{};todoDisplayDate='2026-11-29';state.primetime.tasks=[{text:'Action',done:false}];handleTodoMessage({type:'todo:add',payload:{key:'prime:0',text:'Old',day:todoDisplayDate,target:'q2'}});`);
+  assert.equal(sent.length,0);
+  run(`handleTodoMessage({type:'todo:add',payload:{key:'prime:0',text:'Action',day:todoDisplayDate,target:'q2'}});`);
+  const id=run('state.primetime.tasks[0].integrationId');assert.ok(id);
+  assert.equal(JSON.parse(storage.get('achievementPlanner_v1')).primetime.tasks[0].integrationId,id);
+  run(`handleTodoMessage({type:'todo:add',payload:{key:'prime:0',text:'Action',day:todoDisplayDate,target:'today'}});`);
+  assert.equal(sent.filter(message=>message.type==='achievement-planner:add').length,2);
+  assert.equal(run('state.primetime.tasks[0].integrationId'),id);
+});
+
+test('completion compare-and-set preserves unrelated planner input and rejects stale or duplicate IDs',()=>{
+  const {run}=planner();
+  run(`render=()=>{};todoDisplayDate='2026-11-29';plannerReadConfirmed=true;state.primetime.tasks=[{integrationId:'a',text:'Keep',done:false}];handleTodoMessage({type:'todo:completion',payload:{id:'a',expected:false,done:true}});`);
+  assert.equal(run('state.primetime.tasks[0].done'),true);
+  assert.equal(run('state.primetime.tasks[0].text'),'Keep');
+  assert.equal(run(`aoaPrime().at(-1).at(-1)`),'✓');
+  run(`handleTodoMessage({type:'todo:completion',payload:{id:'a',expected:false,done:false}});`);
+  assert.equal(run('state.primetime.tasks[0].done'),true);
+  run(`state.primetime.tasks.push({integrationId:'a',text:'Duplicate',done:true});handleTodoMessage({type:'todo:completion',payload:{id:'a',expected:true,done:false}});`);
+  assert.equal(run('state.primetime.tasks[0].done'),true);
+});
+
+test('linked completion pulls planner edits, sends only local edits and leaves unknown mismatches unchanged',()=>{
+  const {run}=todo();
+  run(`const messages=[];postToPlanner=(type,payload)=>messages.push({type,payload});state.tasks=[normalizeTask({id:'book-task-a',title:'Keep title',plannerDone:false,notes:'Keep notes'})];reconcilePlannerCompletion([{id:'a',done:true}]);`);
+  assert.equal(run('state.tasks[0].status'),'完了');assert.equal(run('state.tasks[0].plannerDone'),true);
+  run(`state.tasks[0].status='未着手';reconcilePlannerCompletion([{id:'a',done:true}]);reconcilePlannerCompletion([{id:'a',done:true}]);`);
+  assert.equal(run('messages.length'),1);assert.equal(run('messages[0].payload.expected'),true);assert.equal(run('messages[0].payload.done'),false);
+  assert.equal(run('state.tasks[0].title'),'Keep title');assert.equal(run('state.tasks[0].notes'),'Keep notes');
+  run(`plannerCompletionPending.clear();delete state.tasks[0].plannerDone;reconcilePlannerCompletion([{id:'a',done:true}]);`);
+  assert.equal(run('state.tasks[0].status'),'未着手');assert.equal(run('messages.length'),1);
+});
+
+test('completion baseline survives workbook and GAS normalization',()=>{
+  const {run}=todo();
+  run(`state.tasks=[normalizeTask({id:'book-task-a',title:'A',plannerDone:false}),normalizeTask({id:'book-task-b',title:'B',plannerDone:true})];const restored=stateFromWorkbookRows(buildSheetData());`);
+  assert.equal(run('restored.tasks[0].plannerDone'),false);assert.equal(run('restored.tasks[1].plannerDone'),true);
+  assert.equal(run('normalizeGasState({state:restored}).tasks[1].plannerDone'),true);
+});
+
+test('adding the same planner action to today and q2 keeps one task and its edits',()=>{
+  const {run}=todo();
+  run(`renderPlannerToday=()=>{};refreshIcons=()=>{};const row={id:'one',text:'Action',day:'2026-11-29',target:'today',quadrant:'1',done:false};addPlannerTodayAction(row);state.tasks[0].notes='Keep';addPlannerTodayAction({...row,target:'q2'});addPlannerTodayAction(row);`);
+  assert.equal(run('state.tasks.length'),1);assert.equal(run('state.tasks[0].quadrant'),'q2');
+  assert.equal(run('state.tasks[0].notes'),'Keep');assert.equal(run(`isFocusTask(state.tasks[0],'2026-11-29')`),true);
+  assert.equal(run('state.tasks[0].plannerDone'),false);
+});
+
+test('transient GAS errors allow read-first recovery but conflicts and wrong destination stay paused',()=>{
+  const {run}=todo();
+  assert.equal(run(`isPersistentGasError(new TypeError('Failed to fetch'))`),false);
+  for(const code of ['CONFLICT','WRONG_SPREADSHEET','UPGRADE_REQUIRED','UNAUTHORIZED']) assert.equal(run(`isPersistentGasError({code:'${code}'})`),true);
+});
+
 test('goal growth counts only linked project tasks and explicitly linked routines',()=>{
   const {run}=todo();
   run(`state.projects=[normalizeProject({id:'p',name:'Goal',notes:PLANNER_PREFIX+JSON.stringify({legacyNotes:'keep',plan:{characterRoutineIds:['r']}})})];

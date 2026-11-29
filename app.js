@@ -59,6 +59,7 @@ let draggedFocusTaskId = "";
 let initialSyncReady = Promise.resolve();
 let gasBaseline = loadGasBaseline();
 let gasSyncBlocked = false;
+let gasReadConfirmed = false;
 let gasLoadInFlight = false;
 let gasProxySpreadsheetId = "";
 let sprint = loadSprint();
@@ -193,6 +194,7 @@ function bindEvents() {
     if (document.hidden) flushPendingSave();
     else { checkDateRollover(); refreshGasIfIdle(); }
   });
+  window.addEventListener("online", refreshGasIfIdle);
   document.addEventListener("change", handleDocumentChange);
   document.addEventListener("dragstart", handleDragStart);
   document.addEventListener("dragend", handleDragEnd);
@@ -1061,8 +1063,8 @@ async function performGasSave({ silent }) {
     $("#saveStatus").textContent = comparableSyncState(state) === comparableSyncState(payload.state) ? "スプレッドシート同期済み" : "端末保存済み / 同期待ち";
     return true;
   } catch (error) {
-    gasSyncBlocked = true;
-    $("#saveStatus").textContent = error.code === "CONFLICT" ? "端末保存済み / 競合により同期停止" : "端末に保存済み / GAS保存失敗";
+    gasSyncBlocked = isPersistentGasError(error);
+    $("#saveStatus").textContent = error.code === "CONFLICT" ? "端末保存済み / 競合により同期停止" : gasSyncBlocked ? "端末に保存済み / GAS設定を確認" : "端末に保存済み / 接続回復後に再確認";
     showNotice(error.message || "GASへの保存に失敗しました。端末の内容は保持しています");
     if (!silent) alert(error.message || "GASへの保存に失敗しました。");
     return false;
@@ -1091,7 +1093,10 @@ async function gasLoad({ automatic = false, silent = false } = {}) {
     const loaded = normalizeGasState(result);
     const remoteSavedAt = normalizeSyncTime(result.savedAt);
     if (automatic) {
-      return applyAutomaticGasLoad(loaded, remoteSavedAt, result);
+      const applied = applyAutomaticGasLoad(loaded, remoteSavedAt, result);
+      gasReadConfirmed = !gasSyncBlocked;
+      if (typeof requestPlannerToday === "function") requestPlannerToday();
+      return applied;
     }
 
     if (!confirm("端末の内容を復旧用に退避し、GASのスプレッドシートを読み込みますか？未同期の編集は自動では統合されません。")) {
@@ -1103,10 +1108,11 @@ async function gasLoad({ automatic = false, silent = false } = {}) {
     if (!applyLoadedGasState(loaded, remoteSavedAt, "GAS読込済み")) return false;
     rememberGasBaseline(loaded, result);
     gasSyncBlocked = false;
+    gasReadConfirmed = true;
     return true;
   } catch (error) {
-    gasSyncBlocked = true;
-    $("#saveStatus").textContent = automatic ? "端末に保存済み / 自動GAS読込失敗" : "GAS読込失敗";
+    gasSyncBlocked = isPersistentGasError(error);
+    $("#saveStatus").textContent = gasSyncBlocked ? "端末に保存済み / GAS設定を確認" : "端末に保存済み / 接続回復後に再確認";
     if (!silent) alert(error.message || "GASからの読み込みに失敗しました。");
     return false;
   } finally {
@@ -1148,6 +1154,10 @@ function applyAutomaticGasLoad(loaded, remoteSavedAt, result = null) {
 }
 
 function gasSyncError(code, message) { return Object.assign(new Error(message), { code }); }
+
+function isPersistentGasError(error) {
+  return ["CONFLICT", "WRONG_SPREADSHEET", "UPGRADE_REQUIRED", "INVALID_PAYLOAD", "UNAUTHORIZED"].includes(error.code);
+}
 
 function expectedGasSpreadsheetId() { return gasConfig.spreadsheetId || gasProxySpreadsheetId; }
 
@@ -1218,6 +1228,8 @@ async function gasTest() {
     assertGasDestination(result);
     $("#saveStatus").textContent = "GAS接続OK";
     alert(`GASに接続できました。\n保存先: ${result.spreadsheetName || "スプレッドシート"}\nID: ${result.spreadsheetId}\n更新競合の検出: 有効`);
+    // Reconcile against the saved baseline; never replace unsent edits on reconnect.
+    await gasLoad({ automatic: true, silent: true });
   } catch (error) {
     $("#saveStatus").textContent = "GAS接続失敗";
     alert(error.message || "GASに接続できませんでした。");
@@ -1283,7 +1295,7 @@ async function detectVercelGasProxyConfig() {
   }
 }
 
-async function gasProxyRequest(action, { method = "GET", payload = null, timeoutMs = 15000 } = {}) {
+async function gasProxyRequest(action, { method = "GET", payload = null, timeoutMs = 45000 } = {}) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   const url = new URL(VERCEL_GAS_ENDPOINT, window.location.origin);
@@ -1295,9 +1307,12 @@ async function gasProxyRequest(action, { method = "GET", payload = null, timeout
       headers: method === "POST" ? { "Content-Type": "application/json" } : undefined,
       body: method === "POST" ? JSON.stringify(payload) : undefined,
       signal: controller.signal,
+      cache: "no-store",
     });
     const text = await response.text();
-    const result = text ? JSON.parse(text) : {};
+    let result;
+    try { result = text ? JSON.parse(text) : {}; }
+    catch { throw gasSyncError("UNAUTHORIZED", "GAS中継APIからJSON以外の応答です。Vercelのログイン状態・公開設定を確認してください。"); }
     if (!response.ok || !result.ok) {
       throw gasSyncError(result.code || "GAS_ERROR", result.error || `Vercel APIでGAS連携に失敗しました。(${response.status})`);
     }
@@ -3255,6 +3270,7 @@ function normalizeTask(task) {
     progress: parseProgress(task.progress),
     notes: String(task.notes || ""),
     nextAction: String(task.nextAction || ""),
+    ...(typeof task.plannerDone === "boolean" ? { plannerDone: task.plannerDone } : {}),
     createdAt: normalizeDate(task.createdAt) || todayISO(),
     completedAt: normalizeDate(task.completedAt) || "",
     focusDates: normalizeDateList(task.focusDates),
@@ -3354,7 +3370,7 @@ function exportSpreadsheet() {
 function buildSheetData() {
   return {
     Tasks: [
-      ["Task ID", "タスク", "Project ID", "目的 / プロジェクト", "四象限", "重要", "緊急", "ステータス", "優先度", "開始日", "期限", "見積分", "進捗", "今日扱う日", "今日扱い解除日", "並び順", "メモ", "作成日", "完了日", "次の一歩"],
+      ["Task ID", "タスク", "Project ID", "目的 / プロジェクト", "四象限", "重要", "緊急", "ステータス", "優先度", "開始日", "期限", "見積分", "進捗", "今日扱う日", "今日扱い解除日", "並び順", "メモ", "作成日", "完了日", "次の一歩", "手帳完了基準"],
       ...state.tasks.map((task) => {
         const project = state.projects.find((item) => item.id === task.projectId);
         const focusDates = focusDatesForSheet(task, state.selectedDate);
@@ -3379,6 +3395,7 @@ function buildSheetData() {
           task.createdAt,
           task.completedAt,
           task.nextAction || "",
+          typeof task.plannerDone === "boolean" ? String(task.plannerDone) : "",
         ];
       }),
     ],
@@ -3550,6 +3567,7 @@ function stateFromWorkbookRows(workbookRows) {
         notes: row["メモ"],
         createdAt: row["作成日"],
         nextAction: row["次の一歩"],
+        ...(["true","false"].includes(String(row["手帳完了基準"])) ? {plannerDone:String(row["手帳完了基準"])==="true"} : {}),
         completedAt: row["完了日"],
       });
     })

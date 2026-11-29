@@ -1,6 +1,76 @@
 "use strict";
 
 let plannerImportCandidates = [];
+let plannerToday = null;
+const plannerCompletionPending = new Set();
+const plannerCompletionFailed = new Set();
+
+function postToPlanner(type, payload) {
+  document.getElementById("plannerBookFrame")?.contentWindow?.postMessage({ type: "todo:" + type, payload }, location.origin);
+}
+
+function requestPlannerToday() { postToPlanner("request", { day: state.selectedDate }); }
+
+function reconcilePlannerCompletion(rows) {
+  let changed = false;
+  const counts = new Map();
+  rows.forEach(row => counts.set(row.id, (counts.get(row.id) || 0) + 1));
+  for (const row of rows) {
+    if (typeof row.done !== "boolean" || counts.get(row.id) !== 1 || plannerCompletionPending.has(row.id) || plannerCompletionFailed.has(row.id)) continue;
+    const task = state.tasks.find(task => task.id === `book-task-${row.id}`);
+    if (!task) continue;
+    const done = task.status === "完了";
+    if (done === row.done) {
+      if (task.plannerDone !== done) { task.plannerDone = done; changed = true; }
+    } else if (typeof task.plannerDone === "boolean") {
+      if (done === task.plannerDone) {
+        setTaskStatus(task, row.done ? "完了" : "未着手", state.selectedDate);
+        task.plannerDone = row.done; changed = true;
+      } else {
+        plannerCompletionPending.add(row.id);
+        postToPlanner("completion", { id: row.id, expected: row.done, done });
+      }
+    }
+  }
+  return changed;
+}
+
+function renderPlannerToday() {
+  const root = document.getElementById("plannerToday");
+  if (!root) return;
+  if (!plannerToday || plannerToday.day !== state.selectedDate) {
+    root.innerHTML = '<h2>手帳の目標と行動</h2><p class="muted">手帳のデータを読み込み中</p>'; return;
+  }
+  const { goals, actions, completions } = plannerToday;
+  const goal = (tab, title, period, text, top = "") => `<section><div class="planner-goal-heading"><h3>${title}</h3><button class="icon-only" type="button" data-action="planner-goal-open" data-sheet="${tab}" title="${title}を編集" aria-label="${title}を編集"><i data-lucide="pencil"></i></button></div><small>${escapeHtml(period)}</small><p>${escapeHtml(text || "未入力")}</p>${top && top !== text ? `<p class="planner-goal-top">最重点：${escapeHtml(top)}</p>` : ""}</section>`;
+  const conflicts = completions.filter(row => {
+    const task = state.tasks.find(item => item.id === `book-task-${row.id}`);
+    return task && typeof task.plannerDone !== "boolean" && (task.status === "完了") !== row.done;
+  });
+  const open = root.querySelector("details")?.open;
+  root.innerHTML = `<div class="section-heading"><h2>手帳の目標と行動</h2></div><div class="planner-goals-today">${goal("monthly","月間目標",plannerToday.month,goals.monthly,goals.monthlyTop)}${goal("weekly","週間目標",`${plannerToday.week} の週`,goals.weekly,goals.weeklyTop)}${goal("daily","日間目標",plannerToday.day,goals.daily)}</div>
+    ${conflicts.map(row => `<div class="planner-link-conflict"><span>${escapeHtml(findTask(`book-task-${row.id}`).title)}：完了状態が異なります</span><button class="ghost-btn" data-action="planner-resolve" data-id="${escapeAttr(row.id)}" data-source="planner">手帳に合わせる</button><button class="ghost-btn" data-action="planner-resolve" data-id="${escapeAttr(row.id)}" data-source="todo">To doに合わせる</button></div>`).join("")}
+    <details ${open ? "open" : ""}><summary>手帳で決めた行動 <span>${actions.filter(row=>!row.done).length}件未完了</span></summary><div class="planner-today-actions">${actions.map(row => {
+      const task = findTask(`book-task-${row.id}`);
+      return `<div class="planner-today-action"><div><small>${row.day ? "日間の行動" : "プライムタイム"}${task ? " · 連動中" : ""}</small><p>${escapeHtml(row.text)}</p></div><div class="planner-action-controls">${row.done ? '<span class="muted">完了</span>' : `<button class="ghost-btn" data-action="planner-action-add" data-key="${escapeAttr(row.key)}" data-target="today" ${task && isFocusTask(task,state.selectedDate) ? "disabled" : ""}>${task && isFocusTask(task,state.selectedDate) ? "今日に追加済み" : "今日に追加"}</button><button class="ghost-btn" data-action="planner-action-add" data-key="${escapeAttr(row.key)}" data-target="q2" ${task?.quadrant === "q2" ? "disabled" : ""}>${task?.quadrant === "q2" ? "第2象限に追加済み" : "第2象限へ"}</button>`}</div></div>`;
+    }).join("") || '<p class="muted">この日の日間タスク・プライムタイムの行動はまだありません</p>'}</div></details>`;
+  if (!plannerToday.ready) root.innerHTML += '<p class="muted" role="status">端末の控えを表示中 · クラウド確認後に完了状態を連動します</p>';
+  if (plannerCompletionFailed.size) root.innerHTML += '<p role="status">完了の連動が保留中です。手帳の保存状態を確認し、再読み込みしてください。</p>';
+}
+
+function addPlannerTodayAction(row) {
+  if (!row || !/^[a-zA-Z0-9-]{1,80}$/.test(row.id) || row.day !== state.selectedDate || !["today","q2"].includes(row.target) || typeof row.text !== "string" || row.done) return;
+  const before = JSON.parse(JSON.stringify(state));
+  let task = findTask(`book-task-${row.id}`);
+  if (!task) {
+    task = normalizeTask({ id: `book-task-${row.id}`, title: row.text, quadrant: row.target === "q2" ? "q2" : `q${["1","2","3","4"].includes(row.quadrant) ? row.quadrant : "1"}`, priority: row.pri, estimateMinutes: Math.min(1440,Math.max(0,Number(row.est)||0)), plannerDone: false, order: state.tasks.length });
+    state.tasks.push(task);
+  }
+  if (row.target === "q2") { task.quadrant = "q2"; task.important = true; task.urgent = false; }
+  else if (task.status !== "完了") setTaskFocus(task,state.selectedDate,true);
+  if (!saveAndRender()) { state = before; render(); return; }
+  renderPlannerToday(); refreshIcons();
+}
 const goalPaths = { create: { name: "創造", color: "#087f8c", icon: "hammer" }, learn: { name: "学び", color: "#7257a6", icon: "book-open" }, health: { name: "健康", color: "#278344", icon: "shield" }, connect: { name: "つながり", color: "#b54d67", icon: "flag" } };
 const evolutionThresholds = [0, 100, 300, 700, 1500];
 const evolutionNames = ["見習い", "実践者", "専門家", "達人", "導き手"];
@@ -64,6 +134,8 @@ function deskTaskRow(task, candidate = false) {
 }
 
 function renderActionDesk() {
+  renderPlannerToday();
+  requestPlannerToday();
   const root = document.getElementById("actionDesk");
   if (!root) return;
   const open = new Set([...root.querySelectorAll("details[open]")].map(el => el.dataset.lane));
@@ -115,7 +187,7 @@ function applyPlannerCandidates(items, projectId) {
   const target = state.projects.some(project => project.id === projectId) ? projectId : "";
   for (const item of items) {
     if (item.kind === "task" && !state.tasks.some(task => task.id === item.id)) {
-      const task = normalizeTask({ ...item, projectId: target, focusDates: item.focusDate ? [item.focusDate] : [], createdAt: todayISO(), status: "未着手", order: state.tasks.length });
+      const task = normalizeTask({ ...item, projectId: target, focusDates: item.focusDate ? [item.focusDate] : [], createdAt: todayISO(), status: "未着手", plannerDone: false, order: state.tasks.length });
       state.tasks.push(task); count++;
     }
     if (item.kind === "month" && !state.monthlyGoals[item.id]) { state.monthlyGoals[item.id] = item.title; count++; }
@@ -146,6 +218,20 @@ document.addEventListener("DOMContentLoaded", () => {
     const button = event.target.closest("[data-action]");
     if (!button) return;
     const action = button.dataset.action;
+    if (action === "planner-goal-open") { showPlannerPanel(true,true); postToPlanner("open",{tab:button.dataset.sheet,day:state.selectedDate}); }
+    if (action === "planner-action-add") {
+      const row=plannerToday?.actions.find(item=>item.key===button.dataset.key);
+      if(row) postToPlanner("add",{key:row.key,text:row.text,day:state.selectedDate,target:button.dataset.target});
+    }
+    if (action === "planner-resolve") {
+      const row=plannerToday?.completions.find(item=>item.id===button.dataset.id),task=findTask(`book-task-${button.dataset.id}`);
+      if(row && task){
+        const before=JSON.parse(JSON.stringify(state));
+        if(button.dataset.source==="planner") setTaskStatus(task,row.done?"完了":"未着手",state.selectedDate);
+        task.plannerDone=row.done;
+        if(!saveAndRender()){state=before;render();}
+      }
+    }
     if (action === "open-planner-book") {
       showPlannerPanel(true, true);
     }
@@ -183,6 +269,28 @@ document.addEventListener("DOMContentLoaded", () => {
   window.addEventListener("message", event => {
     const frame = document.getElementById("plannerBookFrame");
     if (event.origin !== location.origin || event.source !== frame.contentWindow) return;
+    if (event.data?.type === "achievement-planner:ready") { plannerCompletionPending.clear(); plannerCompletionFailed.clear(); requestPlannerToday(); return; }
+    if (event.data?.type === "achievement-planner:add") { addPlannerTodayAction(event.data.payload); return; }
+    if (event.data?.type === "achievement-planner:completion-ack") {
+      const row=event.data.payload;
+      if(!row || !plannerCompletionPending.has(row.id)) return;
+      plannerCompletionPending.delete(row.id);
+      const task=findTask(`book-task-${row.id}`);
+      if(row.ok && task){const before=task.plannerDone;task.plannerDone=row.done;if(!saveState()){task.plannerDone=before;plannerCompletionFailed.add(row.id);}}
+      if(!row.ok){plannerCompletionFailed.add(row.id);showNotice("手帳の完了連動を停止しました。手帳の保存状態を確認し、再読み込みしてください。両方の入力は保持しています");}
+      requestPlannerToday(); return;
+    }
+    if (event.data?.type === "achievement-planner:today") {
+      const payload=event.data.payload;
+      if(!payload || payload.day!==state.selectedDate || !payload.goals || !Array.isArray(payload.actions) || !Array.isArray(payload.completions)) return;
+      plannerToday=payload;
+      const before=JSON.parse(JSON.stringify(state));
+      if(payload.ready && (!getGasConnectionMode() || (gasReadConfirmed && !gasSyncBlocked)) && reconcilePlannerCompletion(payload.completions)) {
+        if(!saveState()) state=before;
+        render();
+      } else {renderPlannerToday();refreshIcons();}
+      return;
+    }
     if (event.data?.type === "achievement-planner:download") {
       const { filename, buffer } = event.data;
       if (!/^思考を現実化する手帳_\d{4}-\d{2}-\d{2}\.xlsx$/.test(filename) || !(buffer instanceof ArrayBuffer) || buffer.byteLength > 20000000) return;
