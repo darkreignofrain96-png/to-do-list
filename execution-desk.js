@@ -147,6 +147,35 @@ function expeditionProgress(tasks, log, day) {
   return {counts, stage:counts.filter(Boolean).length};
 }
 
+// Draw terrain and buildings on one pixel grid at both map and camp scales.
+function campArt(stage) {
+  const tent = '<g><path fill="#a34b37" d="M9 37l11-15 14 16-13 5z"/><path fill="#ef9566" d="M20 22l12 1 13 14-11 1z"/><path fill="#553a36" d="M16 38l4-10 7 13z"/></g>';
+  const lodge = '<g><path fill="#e0b781" d="M43 26l14 4v12l-14-4z"/><path fill="#ae805c" d="M57 30l13-5v13l-13 4z"/><path fill="#396b86" d="M38 26l9-12 15 4-7 13z"/><path fill="#27485f" d="M55 31l7-13 11 8z"/><path fill="#54453e" d="M48 31l4 1v8l-4-1z"/></g>';
+  const fort = '<g><path fill="#e3d4b4" d="M29 16h21v15l-21-2z"/><path fill="#aba6a2" d="M50 16l5-3v16l-5 2z"/><path fill="#c19e83" d="M27 10h5v4h5v-4h6v4h5v-4h5v9H27z"/><path fill="#53454c" d="M35 29v-7l3-3 4 3v8z"/><path stroke="#665445" stroke-width="2" d="M39 12V1"/><path fill="#cc4b54" d="M40 1h11l-3 3 3 2H40z"/></g>';
+  return `<svg class="camp-art" viewBox="0 0 84 58" aria-hidden="true" focusable="false" shape-rendering="crispEdges"><path fill="#806849" d="M2 37l37-13 43 11v7L44 57 2 45z"/><path fill="#669353" d="M2 35l37-14 43 12v5L44 53 2 41z"/><path fill="#a9ca75" d="M2 35l37-14 43 12-38 16z"/><path fill="#e8cf94" d="M17 37l14-7 25 5 7 5-7 3-7-6-16-3-10 5z"/><path fill="#47754f" d="M6 30l5-10 5 10h-3v5H9v-5zM68 30l5-12 5 12h-3v5h-4v-5z"/>${stage>=3?fort:""}${stage>=2?lodge:""}${stage>=1?tent:'<path stroke="#76573f" stroke-width="2" d="M30 38V22"/><path fill="#d65c55" d="M31 22h9l-3 3 3 2h-9z"/>'}<path fill="#9f573c" d="M43 42h8v3h-8z"/><path fill="#f39244" d="M43 42l3-7 2 3 2-2 1 6z"/></svg>`;
+}
+
+let campPage = 0;
+function campDays(records) {
+  const days = new Map();
+  for (const r of records) {
+    if (!r.date) continue;
+    if (!days.has(r.date)) days.set(r.date,[0,0,0]);
+    days.get(r.date)[r.type==="routine"?2:r.quadrant==="q2"?1:0]++;
+  }
+  return [...days].sort(([a],[b])=>b.localeCompare(a)).map(([day,counts])=>({day,counts,stage:counts.filter(Boolean).length}));
+}
+
+function renderCampMap(records) {
+  const root=document.getElementById("campMap");
+  if (!root) return;
+  const days=campDays(records), size=7, pages=Math.max(1,Math.ceil(days.length/size));
+  campPage=Math.min(campPage,pages-1);
+  root.innerHTML=`<div class="camp-map-head"><h3>拠点の足あと</h3><strong>累計 ${days.length} 拠点</strong></div>
+    ${days.length?`<ol class="camp-trail">${days.slice(campPage*size,(campPage+1)*size).map(({day,counts,stage})=>`<li><button type="button" data-action="camp-day" data-id="${day}" aria-label="${day}の${expeditionStages[stage].name}、達成${counts.reduce((a,b)=>a+b,0)}件の記録"><small>${day.slice(0,4)}</small><b>${day.slice(5).replace("-","/")}</b>${campArt(stage)}<span>${expeditionStages[stage].name}</span></button></li>`).join("")}</ol>`:'<p class="muted">タスクか日課を完了すると、その日の拠点が地図に残ります。</p>'}
+    ${pages>1?`<div class="camp-pages"><button type="button" class="ghost-btn" data-action="camp-newer" ${campPage===0?"disabled":""}>新しい拠点</button><span>${campPage+1} / ${pages}</span><button type="button" class="ghost-btn" data-action="camp-older" ${campPage===pages-1?"disabled":""}>以前の拠点</button></div>`:""}`;
+}
+
 function renderRouteBoard(near = routeCandidates[0], future = routeCandidates[1]) {
   const root = document.getElementById("routeBoard");
   if (!root) return;
@@ -158,7 +187,9 @@ function renderRouteBoard(near = routeCandidates[0], future = routeCandidates[1]
   const meta = expeditionStages[stage];
   const gate = (key,label,icon) => `<button type="button" data-action="route-choice" data-route="${key}" aria-pressed="${selected===key}"><i data-lucide="${icon}"></i>${label}</button>`;
   const stamps = ["直近の完了","第2象限の完了","日課の完了"].map((label,i)=>`<li class="${counts[i]?"lit":""}"><i data-lucide="${counts[i]?"circle-check":"circle"}"></i>${label}<b>${counts[i]}件</b></li>`).join("");
-  root.innerHTML = `<div class="route-scene"><span class="route-emblem"><i data-lucide="${meta.icon}"></i></span><div><small>今日の拠点 · ${stage}/3</small><h3>${meta.name}</h3></div><ol aria-label="拠点の達成条件">${stamps}</ol></div>
+  const grew=root.dataset?.day===day && stage>Number(root.dataset.stage);
+  if(root.dataset){root.dataset.day=day;root.dataset.stage=String(stage);}
+  root.innerHTML = `<div class="route-scene"><span class="camp-plot ${grew?"camp-built":""}">${campArt(stage)}</span><div><small>${historical?"この日の":"今日の"}拠点 · ${stage}/3</small><h3>${meta.name}</h3><button type="button" class="camp-map-link" data-action="camp-map">冒険マップへ →</button></div><ol aria-label="拠点の達成条件">${stamps}</ol></div>
     ${historical ? "" : active ? '<button type="button" class="ghost-btn" data-action="route-timer"><i data-lucide="timer"></i>集中タイマーへ</button>' : `<div class="route-choice" role="group" aria-label="次の5分の使い方">${gate("near","直近を進める","flag")}${gate("future","未来に投資","sprout")}</div><div class="route-launch"><div><small>${stage===3?"本日の拠点完成":"次の5分"} · ${selected==="future"?"第2象限":"直近のTo do"}</small><strong>${task?escapeHtml(task.title):"対象のタスクはありません"}</strong></div>${task?`<button type="button" class="primary-btn" data-action="desk-start" data-id="${escapeAttr(task.id)}"><i data-lucide="play"></i>5分始める</button>`:""}</div>`}`;
   if (!historical && !active && !task) root.querySelector(".route-launch")?.insertAdjacentHTML("beforeend",
     '<button type="button" class="ghost-btn" data-action="route-add"><i data-lucide="plus"></i>タスクを書く</button>');
@@ -173,9 +204,9 @@ function renderActionDesk() {
   const near = [...getFocusTaskGroupTasks("q1"), ...getFocusTaskGroupTasks("other")];
   const q2 = getFocusTaskGroupTasks("q2");
   const project = selectedGrowthProject();
-  const candidate = state.tasks.filter(task => task.quadrant === "q2" && task.status !== "完了" && task.status !== "保留" && !isFocusTask(task, state.selectedDate)).sort((a,b) => Number(b.projectId === project?.id) - Number(a.projectId === project?.id) || (a.order || 0) - (b.order || 0))[0];
+  const candidates = state.tasks.filter(task => task.quadrant === "q2" && task.status !== "完了" && task.status !== "保留" && !isFocusTask(task, state.selectedDate)).sort((a,b) => Number(b.projectId === project?.id) - Number(a.projectId === project?.id) || (a.order || 0) - (b.order || 0));
   const routines = sortedRoutines();
-  routeCandidates = [near.find(t=>t.status!=="保留"), q2.find(t=>t.status!=="保留") || candidate];
+  routeCandidates = [near.find(t=>t.status!=="保留"), q2.find(t=>t.status!=="保留") || candidates[0]];
   renderRouteBoard();
   const done = routines.filter(item => isRoutineDone(item.id, state.selectedDate)).length;
   const ordered = [...routines.filter(item => !isRoutineDone(item.id, state.selectedDate)), ...routines.filter(item => isRoutineDone(item.id, state.selectedDate))];
@@ -183,7 +214,12 @@ function renderActionDesk() {
   const lane = (key, title, count, rows, empty) => `<section class="desk-lane desk-${key}"><div class="desk-lane-heading"><h2>${title}</h2><span>${count}</span></div>${rows[0] || `<p class="desk-empty">${empty}</p>`}${rows.length > 1 ? `<details data-lane="${key}" ${open.has(key) ? "open" : ""}><summary>ほか ${rows.length - 1}件</summary>${rows.slice(1).join("")}</details>` : ""}</section>`;
   let plan = {};
   try { plan = project ? readPlannerNotes(project.notes).plan : {}; } catch { /* Keep actions usable when legacy notes need repair. */ }
-  root.innerHTML = lane("near", "直近のTo do", `${near.length}件`, near.map(task => deskTaskRow(task)), '今日のタスクはありません') + lane("future", "第2象限", `${q2.length}件`, q2.length ? q2.map(task => deskTaskRow(task)) : candidate ? [`<p class="desk-suggestion">次の候補</p>${deskTaskRow(candidate, true)}`] : [], '未来につながる一歩を選ぶ') + lane("routine", "毎日のルーチン", `${done}/${routines.length}`, ordered.map(routineRow), '日課はまだありません') + (plan.actionCue && plan.firstAction ? `<div class="desk-cue"><i data-lucide="signpost"></i><span>${escapeHtml(plan.actionCue)} → ${escapeHtml(plan.firstAction)}</span></div>` : "");
+  root.innerHTML = lane("near", "直近のTo do", `${near.length}件`, near.map(task => deskTaskRow(task)), '今日のタスクはありません') + futureLane(q2,candidates,open) + lane("routine", "毎日のルーチン", `${done}/${routines.length}`, ordered.map(routineRow), '日課はまだありません') + (plan.actionCue && plan.firstAction ? `<div class="desk-cue"><i data-lucide="signpost"></i><span>${escapeHtml(plan.actionCue)} → ${escapeHtml(plan.firstAction)}</span></div>` : "");
+}
+
+function futureLane(planned,candidates,open){
+  const group=(items,key,label,candidate)=>!items.length?"":`<p class="desk-suggestion">${label} · ${items.length}件</p>${items.slice(0,3).map(t=>deskTaskRow(t,candidate)).join("")}${items.length>3?`<details data-lane="${key}" ${open.has(key)?"open":""}><summary>${label}の残り${items.length-3}件</summary>${items.slice(3).map(t=>deskTaskRow(t,candidate)).join("")}</details>`:""}`;
+  return `<section class="desk-lane desk-future"><div class="desk-lane-heading"><h2>第2象限</h2><span>${planned.length+candidates.length}件</span></div>${group(planned,"q2-planned","今日の予定",false)}${group(candidates,"q2-candidates","追加候補",true)}${planned.length+candidates.length?"":'<p class="desk-empty">第2象限の予定・候補はありません</p>'}</section>`;
 }
 
 // Import is an explicit, additive snapshot. It never replaces an existing task or completion.
@@ -251,6 +287,12 @@ document.addEventListener("DOMContentLoaded", () => {
     const button = event.target.closest("[data-action]");
     if (!button) return;
     const action = button.dataset.action;
+    if(action==="camp-map"){
+      if(uiConfig.hideQuests) document.getElementById("gameDetailsToggle").click();
+      document.getElementById("campMap").focus();
+    }
+    if(action==="camp-older" || action==="camp-newer"){campPage=Math.max(0,campPage+(action==="camp-older"?1:-1));renderCampMap(executionRecords());document.getElementById("campMap").focus();}
+    if(action==="camp-day"){historyMonth=button.dataset.id.slice(0,7);historyDay=button.dataset.id;historyLimit=20;renderExecutionHistory();refreshIcons();document.getElementById("historyDayTitle").scrollIntoView({block:"center"});}
     if(action==="route-choice"){
       routeChoice=button.dataset.route;renderActionDesk();refreshIcons();
       document.querySelector(`[data-route="${routeChoice}"]`)?.focus({preventScroll:true});

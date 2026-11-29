@@ -2040,3 +2040,14 @@ svg {
 .route-launch button { min-height:44px; }
 .goal-note summary { cursor:pointer;padding:9px 0;color:#405461;font-size:14px; }
 @media(max-width:700px) { .route-scene ol { width:100%;justify-content:space-between; }.route-choice button { flex:1; }.route-launch {grid-template-columns:minmax(0,1fr);} }
+.camp-art { display:block;width:100%;height:auto; }
+.camp-plot { width:106px;max-width:33%;flex:none; }
+.camp-map-link { border:0;padding:8px 0;background:transparent;color:#195f62;text-decoration:underline;cursor:pointer; }
+.camp-map { border-block:1px solid #c7d8ce;padding:16px 0;scroll-margin-top:155px;min-width:0; }
+.camp-map-head,.camp-pages { display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap; }
+.camp-map-head h3 { margin:0;font-size:16px; }.camp-map-head strong { color:#16665d;font-size:14px; }
+.camp-trail { list-style:none;padding:12px 0;margin:8px 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(92px,100%),1fr));gap:4px;background:#edf5eb; }
+.camp-trail button { display:grid;justify-items:center;align-content:start;width:100%;height:100%;border:0;background:transparent;color:#254139;cursor:pointer; }
+.camp-trail button:hover,.camp-trail button:focus-visible { background:#d4e8d2; }.camp-trail small,.camp-trail span {font-size:12px;}.camp-trail svg { width:min(100%,92px); }
+.camp-built { animation:camp-rise .6s ease-out; } @keyframes camp-rise { from{transform:translateY(6px) scale(.85)}to{transform:none} }
+@media(prefers-reduced-motion:reduce){.camp-built{animation:none}}

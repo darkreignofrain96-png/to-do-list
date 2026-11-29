@@ -46,6 +46,25 @@ test('expedition stages count distinct kinds, not repeats, and undo without stor
   run(`tasks.at(-1).status='未着手';delete log[day].r;`);assert.equal(run('score().stage'),1);
 });
 
+test('map restores distinct days from task and routine history and does not invent a date',()=>{
+  const {run}=todo();
+  run(`state.tasks=[normalizeTask({id:'a',title:'Now',quadrant:'q1',status:'完了',completedAt:'2026-11-28'}),normalizeTask({id:'b',title:'Future',quadrant:'q2',status:'完了',completedAt:'2026-11-28'}),normalizeTask({id:'c',title:'Old',status:'完了'})];state.routineLog={'2026-11-28':{r:'完了'},'2026-11-27':{r:'完了'},'2026-11-26':{r:'未完了'}};`);
+  const get=()=>JSON.parse(run("JSON.stringify(campDays(executionRecords('2026-11-29')))"));
+  assert.deepEqual(get(),[{day:'2026-11-28',counts:[1,1,1],stage:3},{day:'2026-11-27',counts:[0,0,1],stage:1}]);
+  run('state=normalizeGasState({state:JSON.parse(JSON.stringify(state))})');assert.equal(get()[0].stage,3);
+  run("state.tasks[0].status='未着手'");assert.equal(get()[0].stage,2);
+  assert.equal(run('new Set([0,1,2,3].map(campArt)).size'),4);
+});
+
+test('q2 shows three visible rows per group, all overflow rows and independent expansion',()=>{
+  const {run}=todo();
+  run(`const rows=p=>Array.from({length:5},(_,i)=>normalizeTask({title:p+i,id:p+i,quadrant:'q2'}));const html=futureLane(rows('plan'),rows('candidate'),new Set(['q2-candidates']));`);
+  const html=run('html');assert.match(html,/10件/);
+  assert.equal((html.match(/data-task-toggle=/g)||[]).length,10);
+  assert.match(html,/candidate2[\s\S]*<details data-lane="q2-candidates" open>/);
+  assert.match(html,/今日の予定の残り2件/);assert.match(html,/追加候補の残り2件/);
+});
+
 test('route chooser handles empty, historical and running states and escapes titles',()=>{
   const {run}=todo();
   run(`state.selectedDate=todayISO();routeChoice='future';const root=document.getElementById('routeBoard');const near={title:'Now',id:'a'},future={title:'<Later>',id:'b'};`);

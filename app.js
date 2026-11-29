@@ -2340,6 +2340,7 @@ function executionMonth(month, records = executionRecords()) {
 function renderExecutionHistory() {
   if (!historyMonth) historyMonth = monthKey(state.selectedDate);
   const records = executionRecords();
+  if (typeof renderCampMap === "function") renderCampMap(records);
   const month = executionMonth(historyMonth, records);
   const undated = records.filter((record) => !record.date);
   $("#historyMonth").value = historyMonth;
