@@ -1382,7 +1382,7 @@ function loadUiConfig() {
     const raw = localStorage.getItem(UI_CONFIG_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      return { settingsOpen: Boolean(parsed.settingsOpen), hideQuests: Boolean(parsed.hideQuests), nextTaskId: String(parsed.nextTaskId || ""), nextTaskDate: String(parsed.nextTaskDate || ""), plannerProjectId: String(parsed.plannerProjectId || "") };
+      return { settingsOpen: Boolean(parsed.settingsOpen), hideQuests: Boolean(parsed.hideQuests), nextTaskId: String(parsed.nextTaskId || ""), nextTaskDate: String(parsed.nextTaskDate || ""), plannerProjectId: String(parsed.plannerProjectId || ""), goalProjectId: String(parsed.goalProjectId || "") };
     }
   } catch {
     localStorage.removeItem(UI_CONFIG_KEY);
@@ -1423,6 +1423,7 @@ function render() {
   renderQuadrants();
   renderGantt();
   renderPlanner();
+  if (typeof renderActionDesk === "function") { renderActionDesk(); renderGoalCompanion(); }
   refreshIcons();
   updateStickyOffsets();
 }

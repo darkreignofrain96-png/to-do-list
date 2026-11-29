@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const PUBLIC_FILES = ['index.html', 'styles.css', 'app.js', 'site-tools.js', 'quest-world.svg', 'adventurer.svg'];
+const PUBLIC_FILES = ['index.html', 'styles.css', 'app.js', 'site-tools.js', 'quest-world.svg', 'adventurer.svg', 'planner.html', 'execution-desk.js'];
 
 function build(sourceDirectory = path.join(__dirname, '..')) {
   const root = fs.realpathSync(sourceDirectory);

@@ -1,0 +1,205 @@
+"use strict";
+
+let plannerImportCandidates = [];
+const goalPaths = { create: { name: "創造", color: "#087f8c", icon: "hammer" }, learn: { name: "学び", color: "#7257a6", icon: "book-open" }, health: { name: "健康", color: "#278344", icon: "shield" }, connect: { name: "つながり", color: "#b54d67", icon: "flag" } };
+const evolutionThresholds = [0, 100, 300, 700, 1500];
+const evolutionNames = ["見習い", "実践者", "専門家", "達人", "導き手"];
+
+function selectedGrowthProject() {
+  return state.projects.find(project => project.id === uiConfig.goalProjectId) || state.projects.find(project => project.id === uiConfig.plannerProjectId) || state.projects[0] || null;
+}
+
+function goalProgress(project, cutoff = todayISO()) {
+  if (!project) return { xp: 0, stage: 0, tasks: 0, q2: 0, routines: 0, plan: {} };
+  const { plan } = readPlannerNotes(project.notes);
+  const tasks = state.tasks.filter(task => task.projectId === project.id && task.status === "完了" && (!task.completedAt || task.completedAt <= cutoff));
+  const ids = new Set(Array.isArray(plan.characterRoutineIds) ? plan.characterRoutineIds : []);
+  let routines = 0;
+  for (const [date, values] of Object.entries(state.routineLog)) {
+    if (!validHistoryDate(date) || date > cutoff) continue;
+    routines += Object.entries(values).filter(([id, value]) => ids.has(id) && value === "完了").length;
+  }
+  const q2 = tasks.filter(task => task.quadrant === "q2").length;
+  const xp = tasks.length * 20 + q2 * 10 + routines * 5;
+  return { xp, stage: evolutionThresholds.filter(value => xp >= value).length - 1, tasks: tasks.length, q2, routines, plan };
+}
+
+function goalCharacter(path, stage) {
+  const color = goalPaths[path]?.color || goalPaths.create.color;
+  const tool = path === "learn" ? '<path fill="#f5edd7" d="M30 25h9v10h-9z"/><path fill="#7257a6" d="M34 25h2v10h-2z"/>' : path === "health" ? '<path fill="#278344" d="M30 24h10v10l-5 5-5-5z"/><path fill="#fff" d="M34 27h2v7h-2zM32 29h6v2h-6z"/>' : path === "connect" ? '<path fill="#454c56" d="M35 13h2v25h-2z"/><path fill="#d97c94" d="M37 13h8v8h-8z"/>' : '<path fill="#775636" d="M34 20h3v18h-3z"/><path fill="#8b9eaa" d="M30 18h12v6H30z"/>';
+  return `<svg class="goal-character stage-${stage}" viewBox="0 0 48 48" role="img" aria-label="${escapeAttr(goalPaths[path]?.name || "創造")}の${evolutionNames[stage]}" shape-rendering="crispEdges"><ellipse cx="24" cy="45" rx="18" ry="2" fill="#dee8e5"/>${stage > 0 ? `<path fill="${color}" opacity=".65" d="M15 20h17l5 22H10z"/>` : ""}<path fill="#263442" d="M17 34h6v10h-6zM26 34h6v10h-6z"/><path fill="${color}" d="M16 20h17v16H16z"/><path fill="#eab896" d="M18 9h13v13H18zM12 22h4v10h-4zM33 22h4v10h-4z"/><path fill="#343c43" d="M17 7h15v6H17zM19 14h2v2h-2zM28 14h2v2h-2z"/>${stage >= 2 ? '<path fill="#b2c5d0" d="M14 21h6v6h-6zM29 21h6v6h-6zM21 24h8v10h-8z"/>' : ""}${stage >= 3 ? '<path fill="#7796a7" d="M16 7h17v5H16zM17 6h15v2H17z"/>' : ""}${stage >= 4 ? '<path fill="#d7a332" d="M17 3h3v3h3V1h3v5h3V3h3v6H17z"/>' : ""}${tool}</svg>`;
+}
+
+function renderGoalCompanion() {
+  const root = document.getElementById("goalCompanion");
+  if (!root) return;
+  const project = selectedGrowthProject();
+  if (!project) { root.innerHTML = '<button class="ghost-btn" type="button" data-action="open-planner-book"><i data-lucide="book-open"></i><span>目標を書く</span></button>'; return; }
+  let progress;
+  try { progress = goalProgress(project); } catch { root.innerHTML = '<p>目的の保存データを確認してください。成長設定は変更していません。</p>'; return; }
+  const { xp, stage, plan } = progress;
+  const path = Object.hasOwn(goalPaths, plan.characterPath) ? plan.characterPath : "create";
+  const next = evolutionThresholds[stage + 1];
+  const open = root.querySelector("details")?.open;
+  root.innerHTML = `<div class="goal-companion-overview">${goalCharacter(path, stage)}<div class="goal-companion-copy"><label for="growthProject">育てる目標</label><select id="growthProject" aria-label="育てる目標">${state.projects.map(item => `<option value="${escapeAttr(item.id)}" ${item.id === project.id ? "selected" : ""}>${escapeHtml(item.name)}</option>`).join("")}</select><p>${escapeHtml(project.purpose || plan.vision || "今日の一歩を、未来へ")}</p></div><div class="goal-evolution"><strong>${goalPaths[path].name}の${evolutionNames[stage]}</strong><span>${xp} 目標XP${next ? ` / 次の進化まで ${next - xp}` : " / 最終進化"}</span><progress max="${next ? next - evolutionThresholds[stage] : 1}" value="${next ? xp - evolutionThresholds[stage] : 1}" aria-label="目標に向けた成長"></progress><small>完了 ${progress.tasks}件・第2象限 ${progress.q2}件・関連日課 ${progress.routines}回</small></div></div>
+    <details class="goal-growth-settings" ${open ? "open" : ""}><summary>成長の方向・関連する日課・始めるきっかけ</summary><div class="goal-settings-grid"><label class="field"><span>成長の方向</span><select data-goal-setting="characterPath">${Object.entries(goalPaths).map(([key, value]) => `<option value="${key}" ${key === path ? "selected" : ""}>${value.name}</option>`).join("")}</select></label><label class="field"><span>いつ・何をした後に</span><textarea data-goal-setting="actionCue" rows="1" placeholder="例：朝のコーヒーを飲んだら">${escapeHtml(plan.actionCue || "")}</textarea></label><label class="field"><span>最初の小さな一歩</span><textarea data-goal-setting="firstAction" rows="1" placeholder="例：見出しを1つ書く">${escapeHtml(plan.firstAction || "")}</textarea></label></div><fieldset><legend>この目標につながる日課</legend>${state.routines.map(routine => `<label class="goal-routine-choice"><input type="checkbox" data-growth-routine="${escapeAttr(routine.id)}" ${(plan.characterRoutineIds || []).includes(routine.id) ? "checked" : ""}/><span>${escapeHtml(routine.title)}</span></label>`).join("") || '<span>日課はまだありません</span>'}</fieldset><p class="muted">関連タスク 20 XP・第2象限 30 XP・関連日課 5 XP。休んだ日の減点はありません。</p></details>`;
+  root.querySelectorAll("textarea").forEach(growDeskTextarea);
+}
+
+function growDeskTextarea(input) { input.style.height = "auto"; input.style.height = `${input.scrollHeight + 2}px`; }
+
+function saveGrowthSetting(key, value) {
+  const project = selectedGrowthProject();
+  if (!project || !["characterPath", "characterRoutineIds", "actionCue", "firstAction"].includes(key)) return;
+  const data = readPlannerNotes(project.notes);
+  data.plan = { ...data.plan, [key]: value };
+  const notes = PLANNER_PREFIX + JSON.stringify(data);
+  if (notes.length > 45000) throw new Error("目標のメモが長すぎます");
+  project.notes = notes;
+  scheduleSave();
+}
+
+function deskTaskRow(task, candidate = false) {
+  return `<div class="desk-item"><input type="checkbox" data-task-toggle="${escapeAttr(task.id)}" aria-label="${escapeAttr(task.title)}を完了"/><div><strong>${escapeHtml(task.title)}</strong><small>${escapeHtml(task.nextAction || taskDeadlineLabel(task))}</small></div><button class="icon-only" type="button" data-action="desk-start" data-id="${escapeAttr(task.id)}" title="${candidate ? "今日に追加して5分だけ始める" : "5分だけ始める"}" aria-label="${escapeAttr(task.title)}を5分だけ始める"><i data-lucide="play"></i></button></div>`;
+}
+
+function renderActionDesk() {
+  const root = document.getElementById("actionDesk");
+  if (!root) return;
+  const open = new Set([...root.querySelectorAll("details[open]")].map(el => el.dataset.lane));
+  const near = [...getFocusTaskGroupTasks("q1"), ...getFocusTaskGroupTasks("other")];
+  const q2 = getFocusTaskGroupTasks("q2");
+  const project = selectedGrowthProject();
+  const candidate = state.tasks.filter(task => task.quadrant === "q2" && task.status !== "完了" && task.status !== "保留" && !isFocusTask(task, state.selectedDate)).sort((a,b) => Number(b.projectId === project?.id) - Number(a.projectId === project?.id) || (a.order || 0) - (b.order || 0))[0];
+  const routines = sortedRoutines();
+  const done = routines.filter(item => isRoutineDone(item.id, state.selectedDate)).length;
+  const ordered = [...routines.filter(item => !isRoutineDone(item.id, state.selectedDate)), ...routines.filter(item => isRoutineDone(item.id, state.selectedDate))];
+  const routineRow = item => `<label class="desk-item desk-routine ${isRoutineDone(item.id, state.selectedDate) ? "is-done" : ""}"><input type="checkbox" data-routine-toggle="${escapeAttr(item.id)}" ${isRoutineDone(item.id, state.selectedDate) ? "checked" : ""}/><span><strong>${escapeHtml(item.title)}</strong><small>${item.estimateMinutes ? `${item.estimateMinutes}分` : escapeHtml(item.area || "日課")}</small></span></label>`;
+  const lane = (key, title, count, rows, empty) => `<section class="desk-lane desk-${key}"><div class="desk-lane-heading"><h2>${title}</h2><span>${count}</span></div>${rows[0] || `<p class="desk-empty">${empty}</p>`}${rows.length > 1 ? `<details data-lane="${key}" ${open.has(key) ? "open" : ""}><summary>ほか ${rows.length - 1}件</summary>${rows.slice(1).join("")}</details>` : ""}</section>`;
+  let plan = {};
+  try { plan = project ? readPlannerNotes(project.notes).plan : {}; } catch { /* Keep actions usable when legacy notes need repair. */ }
+  root.innerHTML = lane("near", "直近のTo do", `${near.length}件`, near.map(task => deskTaskRow(task)), '今日のタスクはありません') + lane("future", "第2象限", `${q2.length}件`, q2.length ? q2.map(task => deskTaskRow(task)) : candidate ? [`<p class="desk-suggestion">次の候補</p>${deskTaskRow(candidate, true)}`] : [], '未来につながる一歩を選ぶ') + lane("routine", "毎日のルーチン", `${done}/${routines.length}`, ordered.map(routineRow), '日課はまだありません') + (plan.actionCue && plan.firstAction ? `<div class="desk-cue"><i data-lucide="signpost"></i><span>${escapeHtml(plan.actionCue)} → ${escapeHtml(plan.firstAction)}</span></div>` : "");
+}
+
+// Import is an explicit, additive snapshot. It never replaces an existing task or completion.
+function plannerCandidates(payload) {
+  if (!payload || !Array.isArray(payload.goals?.fields) || !Array.isArray(payload.primetime?.tasks)) throw new Error("手帳のデータ形式が違います");
+  const text = value => typeof value === "string" ? value.slice(0, 12000) : "";
+  const identity = value => typeof value === "string" && /^[a-zA-Z0-9-]{1,80}$/.test(value) ? value : "";
+  const items = [];
+  for (const field of payload.goals.fields.slice(0, 100)) {
+    if (!text(field.goal).trim() || !identity(field.integrationId)) continue;
+    const id = `book-project-${field.integrationId}`;
+    if (state.projects.some(item => item.id === id)) continue;
+    items.push({ kind: "project", id, title: text(field.name), purpose: text(field.goal), notes: PLANNER_PREFIX + JSON.stringify({ legacyNotes: "", plan: { vision: text(payload.goals.vision), longTerm: text(field.ideal), outcome: text(field.goal) } }) });
+  }
+  const addTask = (row, daily) => {
+    if (!text(row.text).trim() || row.done || !identity(row.integrationId)) return;
+    const id = `book-task-${row.integrationId}`;
+    if (state.tasks.some(item => item.id === id) || items.some(item => item.id === id)) return;
+    items.push({ kind: "task", id, title: text(row.text), quadrant: daily ? "q1" : ["1","2","3","4"].includes(row.quadrant) ? `q${row.quadrant}` : "q2", startDate: daily ? normalizeDate(payload.day) : normalizeDate(row.startBy), focusDate: daily ? normalizeDate(payload.day) : "", priority: ["A","B","C"].includes(row.pri) ? row.pri : "B", estimateMinutes: Math.min(1440, Math.max(0, Number(row.est) || 0)) });
+  };
+  payload.primetime.tasks.slice(0, 1000).forEach(row => addTask(row, false));
+  (Array.isArray(payload.daily?.todos) ? payload.daily.todos : []).slice(0, 1000).forEach(row => addTask(row, true));
+  if (/^\d{4}-\d{2}$/.test(payload.month) && text(payload.monthly?.goal).trim() && !state.monthlyGoals[payload.month]) items.push({ kind: "month", id: payload.month, title: text(payload.monthly.goal) });
+  return items;
+}
+
+function applyPlannerCandidates(items, projectId) {
+  let count = 0;
+  for (const item of items) {
+    if (item.kind !== "project" || state.projects.some(project => project.id === item.id)) continue;
+    const project = normalizeProject({ id: item.id, name: item.title || "手帳の目標", purpose: item.purpose, notes: item.notes, color: "#087f8c" });
+    state.projects.push(project); count++;
+  }
+  const target = state.projects.some(project => project.id === projectId) ? projectId : "";
+  for (const item of items) {
+    if (item.kind === "task" && !state.tasks.some(task => task.id === item.id)) {
+      const task = normalizeTask({ ...item, projectId: target, focusDates: item.focusDate ? [item.focusDate] : [], createdAt: todayISO(), status: "未着手", order: state.tasks.length });
+      state.tasks.push(task); count++;
+    }
+    if (item.kind === "month" && !state.monthlyGoals[item.id]) { state.monthlyGoals[item.id] = item.title; count++; }
+  }
+  return count;
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  // Keep the existing editing controls and history; move execution ahead of the large map.
+  const layout = document.querySelector(".daily-layout");
+  const history = document.querySelector(".progress-hub");
+  if (layout && history) layout.append(history);
+  document.addEventListener("click", event => {
+    const button = event.target.closest("[data-action]");
+    if (!button) return;
+    const action = button.dataset.action;
+    if (action === "open-planner-book") {
+      const frame = document.getElementById("plannerBookFrame");
+      if (!frame.getAttribute("src")) frame.src = frame.dataset.src;
+      document.getElementById("plannerBookDialog").showModal();
+    }
+    if (action === "close-planner-book") document.getElementById("plannerBookDialog").close();
+    if (action === "close-planner-import") document.getElementById("plannerImportDialog").close();
+    if (action === "desk-start") {
+      if (state.selectedDate !== todayISO()) { showNotice("今日の日付に戻してから始めてください"); return; }
+      if (sprint && sprint.status !== "finished") { showNotice("現在のタイマーを終了してから切り替えてください"); return; }
+      const task = findTask(button.dataset.id);
+      if (!task || task.status === "完了") return;
+      const previous = JSON.parse(JSON.stringify(state));
+      setTaskFocus(task, state.selectedDate, true);
+      uiConfig.nextTaskId = task.id;
+      uiConfig.nextTaskDate = state.selectedDate;
+      saveUiConfig();
+      if (!saveAndRender()) { state = previous; render(); return; }
+      document.getElementById("sprintDuration").value = "5";
+      startSprint();
+    }
+  });
+  document.addEventListener("change", event => {
+    if (event.target.id === "growthProject") { uiConfig.goalProjectId = event.target.value; saveUiConfig(); render(); }
+    if (event.target.matches("[data-growth-routine]")) {
+      try { saveGrowthSetting("characterRoutineIds", [...document.querySelectorAll("[data-growth-routine]:checked")].map(input => input.dataset.growthRoutine)); renderGoalCompanion(); refreshIcons(); }
+      catch (error) { showNotice(error.message); }
+    }
+  });
+  document.addEventListener("input", event => {
+    const key = event.target.dataset.goalSetting;
+    if (!key) return;
+    try { saveGrowthSetting(key, event.target.value); if (event.target.tagName === "TEXTAREA") growDeskTextarea(event.target); renderActionDesk(); if (key === "characterPath") renderGoalCompanion(); refreshIcons(); }
+    catch (error) { showNotice(error.message); }
+  });
+  window.addEventListener("message", event => {
+    const frame = document.getElementById("plannerBookFrame");
+    if (event.origin !== location.origin || event.source !== frame.contentWindow) return;
+    if (event.data?.type === "achievement-planner:download") {
+      const { filename, buffer } = event.data;
+      if (!/^思考を現実化する手帳_\d{4}-\d{2}-\d{2}\.xlsx$/.test(filename) || !(buffer instanceof ArrayBuffer) || buffer.byteLength > 20000000) return;
+      const url = URL.createObjectURL(new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+      const link = document.createElement("a"); link.href = url; link.download = filename;
+      document.getElementById("plannerBookDialog").append(link); link.click(); link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      return;
+    }
+    if (event.data?.type !== "achievement-planner:preview") return;
+    try {
+      plannerImportCandidates = plannerCandidates(event.data.payload);
+      document.getElementById("plannerImportProject").innerHTML = '<option value="">目的なし</option>' + [...state.projects.map(item => ({id:item.id,title:item.name})), ...plannerImportCandidates.filter(item => item.kind === "project")].map(item => `<option value="${escapeAttr(item.id)}">${escapeHtml(item.title)}</option>`).join("");
+      document.getElementById("plannerImportItems").innerHTML = plannerImportCandidates.map((item, index) => `<label class="planner-import-item"><input type="checkbox" name="item" value="${index}" checked/><span><small>${item.kind === "project" ? "目的" : item.kind === "month" ? `${item.id}の目標` : `第${item.quadrant.slice(1)}象限${item.focusDate ? `・${item.focusDate}` : ""}`}</small><strong>${escapeHtml(item.title)}</strong></span></label>`).join("");
+      document.getElementById("plannerImportStatus").textContent = plannerImportCandidates.length ? `${plannerImportCandidates.length}件の追加候補` : "追加する項目はありません。反映済み・完了済みの項目は除外しています。";
+      document.getElementById("plannerImportDialog").showModal();
+      refreshIcons();
+    } catch (error) { showNotice(error.message); }
+  });
+  document.getElementById("plannerImportForm").addEventListener("submit", event => {
+    event.preventDefault();
+    const indexes = new Set(new FormData(event.target).getAll("item").map(Number));
+    const items = plannerImportCandidates.filter((_, index) => indexes.has(index));
+    const target = document.getElementById("plannerImportProject").value;
+    if (target && !state.projects.some(project => project.id === target) && !items.some(item => item.kind === "project" && item.id === target)) { document.getElementById("plannerImportStatus").textContent = "関連づける目的も選択してください"; return; }
+    const before = JSON.parse(JSON.stringify(state));
+    const count = applyPlannerCandidates(items, target);
+    if (!saveAndRender()) { state = before; render(); document.getElementById("plannerImportStatus").textContent = "保存できなかったため追加を取り消しました"; return; }
+    document.getElementById("plannerImportDialog").close();
+    document.getElementById("plannerBookDialog").close();
+    showNotice(`${count}件を追加しました`);
+  });
+});

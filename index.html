@@ -4,10 +4,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>To do List | 日課・四象限・ガント</title>
-    <link rel="stylesheet" href="styles.css?v=20261129-2" />
+    <link rel="stylesheet" href="styles.css?v=20261129-3" />
     <script defer src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-    <script defer src="app.js?v=20261129-2"></script>
+    <script defer src="execution-desk.js?v=20261129-3"></script>
+    <script defer src="app.js?v=20261129-3"></script>
     <script defer src="site-tools.js?v=20261104-2"></script>
   </head>
   <body>
@@ -119,6 +120,8 @@
               <details id="plannerTodayGoals" class="planner-today-goals" hidden><summary>目的別の目標</summary><div id="plannerTodayGoalList"></div></details>
             </section>
 
+            <section id="actionDesk" class="action-desk" aria-label="今日の実行ボード"></section>
+            <section id="goalCompanion" class="goal-companion" aria-label="目標とキャラクターの成長"></section>
             <section id="executionPanel" class="execution-panel" aria-label="今やる1件"></section>
             <section class="sprint-band" aria-label="集中タイマー">
               <div class="sprint-label"><i data-lucide="timer"></i><div><strong id="sprintLabel">小さく始める</strong><span id="sprintTask">今やる1件に集中</span></div></div>
@@ -359,6 +362,7 @@
           <div id="ganttChart" class="gantt-wrap"></div>
         </section>
         <section id="plannerView" class="view" aria-labelledby="plannerTitle">
+          <div class="planner-book-entry"><div><h2>思考を現実化する手帳</h2><p>人生理念・目標・月間・週間・日間</p></div><button class="primary-btn" type="button" data-action="open-planner-book"><i data-lucide="book-open"></i><span>手帳を開く</span></button></div>
           <div class="section-heading page-heading">
             <div><p class="eyebrow">ACHIEVEMENT PLANNER</p><h2 id="plannerTitle">理想から、今日の一歩へ</h2></div>
             <button class="ghost-btn" type="button" data-action="new-plan"><i data-lucide="plus"></i><span>新しい目的</span></button>
@@ -421,6 +425,17 @@
       <button class="icon-only" type="button" data-action="dismiss-notice" title="通知を閉じる" aria-label="通知を閉じる"><i data-lucide="x"></i></button>
     </div>
 
+    <dialog id="plannerBookDialog" class="planner-book-dialog" aria-label="思考を現実化する手帳">
+      <div class="planner-book-toolbar"><strong>思考を現実化する手帳</strong><button class="icon-only" type="button" data-action="close-planner-book" aria-label="To doへ戻る" title="To doへ戻る"><i data-lucide="x"></i></button></div>
+      <iframe id="plannerBookFrame" title="プランナーの10シート" data-src="planner.html?v=20261129-3"></iframe>
+    </dialog>
+    <dialog id="plannerImportDialog" class="settings-dialog" aria-labelledby="plannerImportTitle">
+      <form id="plannerImportForm"><div class="dialog-head"><h2 id="plannerImportTitle">手帳からTo doへ反映</h2><button class="icon-only" type="button" data-action="close-planner-import" aria-label="反映をキャンセル"><i data-lucide="x"></i></button></div>
+      <p>選んだ項目を追加します。既存の内容・完了記録は上書きしません。</p>
+      <label class="field"><span>タスクを関連づける目的</span><select id="plannerImportProject"></select></label>
+      <div id="plannerImportItems"></div><p id="plannerImportStatus" role="status"></p>
+      <button class="primary-btn" type="submit"><i data-lucide="check"></i><span>選択した項目を追加</span></button></form>
+    </dialog>
     <dialog id="executionDialog" class="settings-dialog execution-dialog" aria-labelledby="executionDialogTitle">
       <div class="execution-dialog-body">
         <div class="dialog-head"><h2 id="executionDialogTitle">今やる1件</h2><button class="icon-only" type="button" data-action="close-execution" title="一覧へ戻る" aria-label="一覧へ戻る"><i data-lucide="minimize-2"></i></button></div>
