@@ -3087,6 +3087,9 @@ function flushPendingSave() {
 function saveState(status = "保存済み", { scheduleCloud = true, savedAt = "", syncedAt = "" } = {}) {
   const localSavedAt = savedAt || new Date().toISOString();
   try {
+    if (scheduleCloud && state.trade?.level === 2) {
+      state.trade = tradeAutoDeliver(state.trade, executionRecords());
+    }
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     hasStoredState = true;
     gasConfig.lastLocalSaveAt = localSavedAt;
@@ -3179,6 +3182,7 @@ function defaultState() {
     routineLog: {},
     focusTaskOrders: {},
     monthlyGoals: {},
+    trade: normalizeTrade(),
     dailyReviews: {
       [today]: {
         mainGoal: "",
@@ -3224,6 +3228,47 @@ function makeRoutine(title, area, estimateMinutes, order = 0) {
   };
 }
 
+function normalizeTrade(value) {
+  const delivered = [...new Set((Array.isArray(value?.delivered) ? value.delivered : [])
+    .filter(key => typeof key === "string" && /^(task|routine):.+/.test(key)))].sort();
+  const level = [1,2].includes(value?.level) ? value.level : 0;
+  const buildings = (Array.isArray(value?.buildings) ? value.buildings : []).filter(b => b === "bakery" || b === "garden");
+  return { delivered, level, buildings };
+}
+
+function tradeQueue(trade, records) {
+  const known = new Set(trade.delivered), queue = [];
+  for (const {key,date} of records.slice().reverse()) {
+    if (!date || !key || known.has(key)) continue;
+    known.add(key); queue.push(key);
+  }
+  return queue;
+}
+
+function tradeAutoDeliver(trade, records) {
+  const queue = tradeQueue(trade, records);
+  return queue.length ? {...trade, delivered:[...trade.delivered,...queue].sort()} : trade;
+}
+
+function tradeCoins(trade) {
+  return trade.delivered.length * 3 - [0,6,24][trade.level] - trade.buildings.length * 12;
+}
+
+function tradeAction(previous, records, action) {
+  let trade = normalizeTrade(previous);
+  if (trade.level === 2) trade = tradeAutoDeliver(trade, records);
+  const coins = tradeCoins(trade);
+  if (action === "ship" && trade.level < 2) {
+    const batch = tradeQueue(trade, records).slice(0,trade.level ? 6 : 2);
+    if (batch.length) return {...trade, delivered:[...trade.delivered,...batch].sort()};
+  }
+  if (action === "cart" && !trade.level && coins >= 6) return {...trade,level:1};
+  if (action === "hire" && trade.level === 1 && coins >= 18) return tradeAutoDeliver({...trade,level:2},records);
+  if (["bakery","garden"].includes(action) && trade.level === 2 && coins >= 12)
+    return {...trade,buildings:[...trade.buildings,action]};
+  return null;
+}
+
 function normalizeState(input) {
   const fallback = defaultState();
   return {
@@ -3234,6 +3279,7 @@ function normalizeState(input) {
     routineLog: input.routineLog && typeof input.routineLog === "object" ? input.routineLog : {},
     focusTaskOrders: normalizeFocusTaskOrders(input.focusTaskOrders),
     monthlyGoals: normalizeMonthlyGoals(input.monthlyGoals),
+    trade: normalizeTrade(input.trade),
     dailyReviews: input.dailyReviews && typeof input.dailyReviews === "object" ? input.dailyReviews : {},
   };
 }
@@ -3355,6 +3401,8 @@ function normalizeMonthlyGoals(input) {
 
 function exportSpreadsheet() {
   const sheets = buildSheetData();
+  const trade = normalizeTrade(state.trade);
+  sheets.Trade = [["種類","値"],["level",trade.level],...trade.delivered.map(k=>["delivery",k]),...trade.buildings.map(b=>["building",b])];
   const fileBase = `todo-list-${state.selectedDate}`;
   if (window.XLSX) {
     const workbook = XLSX.utils.book_new();
@@ -3527,6 +3575,7 @@ function stateFromWorkbookRows(workbookRows) {
   const routineLogRows = rowsByName(workbookRows, ["RoutineLog", "日課ログ"]);
   const reviewRows = rowsByName(workbookRows, ["DailyReview", "日次レビュー"]);
   const monthlyGoalRows = rowsByName(workbookRows, ["MonthlyGoals", "月間目標"]);
+  const tradeRows = objectsFromRows(rowsByName(workbookRows, ["Trade"]));
 
   const projects = objectsFromRows(projectRows)
     .map((row) =>
@@ -3641,6 +3690,7 @@ function stateFromWorkbookRows(workbookRows) {
     routineLog,
     focusTaskOrders,
     monthlyGoals,
+    trade: { level:Number(tradeRows.find(r=>r["種類"]==="level")?.["値"]), delivered:tradeRows.filter(r=>r["種類"]==="delivery").map(r=>r["値"]), buildings:tradeRows.filter(r=>r["種類"]==="building").map(r=>r["値"]) },
     dailyReviews,
   });
 }

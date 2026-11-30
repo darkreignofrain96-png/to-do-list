@@ -36,6 +36,31 @@ function planner() {
   return s;
 }
 
+test('trade advances by distinct real deliveries, automates the backlog and builds persistent streets',()=>{
+  const {run}=todo();
+  run(`const cargo=Array.from({length:15},(_,i)=>({key:'task:'+i,date:'2026-11-01'}));
+    cargo.push(cargo[0],{key:'task:undated',date:''});let t=normalizeTrade();
+    const act=a=>{const n=tradeAction(t,cargo,a);if(n)t=n;return !!n;};`);
+  assert.equal(run('act("hire")'),false);
+  assert.equal(run('act("ship") && t.delivered.length===2 && tradeCoins(t)===6'),true);
+  assert.equal(run('act("cart") && tradeCoins(t)===0 && !act("cart")'),true);
+  assert.equal(run('act("ship") && t.delivered.length===8 && tradeCoins(t)===18'),true);
+  assert.equal(run('act("hire") && t.delivered.length===15 && tradeCoins(t)===21'),true);
+  assert.equal(run('!act("ship") && act("garden") && !act("bakery")'),true);
+  assert.equal(run('tradeAutoDeliver(t,[]).delivered.length'),15);
+  assert.equal(run('tradeAutoDeliver(t,cargo).delivered.length'),15);
+  assert.equal(run('cargo.push({key:"routine:2026-11-02:r1",date:"2026-11-02"});act("bakery") && tradeCoins(t)===0'),true);
+  assert.equal(run('state.trade=t;renderCampMap(cargo);document.getElementById("campMap").innerHTML.includes("パン工房 1軒 · 果樹園 1区画")'),true);
+  assert.equal(run('JSON.stringify(normalizeState(JSON.parse(JSON.stringify(state))).trade)===JSON.stringify(t)'),true);
+});
+
+test('unshipped undone records earn nothing and old spreadsheets start without purchases',()=>{
+  const {run}=todo();
+  assert.equal(run('tradeAction(normalizeTrade(),[],"ship")'),null);
+  assert.equal(run('stateFromWorkbookRows({}).trade.level'),0);
+  assert.equal(run(`stateFromWorkbookRows({Trade:[["種類","値"],["level",1],["delivery","task:a"],["delivery","task:a"]]}).trade.delivered.length`),1);
+});
+
 test('expedition stages count distinct kinds, not repeats, and undo without storing rewards',()=>{
   const {run}=todo();
   run(`const day='2026-11-29',tasks=[],log={};const score=()=>expeditionProgress(tasks,log,day);const finish=(quadrant,date=day)=>tasks.push({quadrant,status:'完了',completedAt:date});`);

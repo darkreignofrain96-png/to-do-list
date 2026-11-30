@@ -194,12 +194,50 @@ function cityLandscape(points,h,total) {
     ${total>=16?'<g transform="translate(338 63) rotate(-15)"><path fill="#976b45" d="M-12-3h24v8h-24z"/><path stroke="#ead2ab" d="M-12-4h24m-24 8h24m-18-8v8m7-8v8"/></g>':""}</svg>`;
 }
 
+function streetBuilding(kind) {
+  return kind==="bakery"
+    ? '<path fill="#b88364" d="M4 22h27v18H4z"/><path fill="#674842" d="M23 7h5v12h-5z"/><path fill="#bf6648" d="M1 22l16-14 17 14v3H1z"/><path fill="#ffe1ab" d="M6 26h10v8H6z"/><path fill="#514943" d="M20 29h7v11h-7z"/><path fill="#e9b25c" d="M7 31q4-8 8 0z"/>'
+    : '<path fill="#8f7452" d="M2 35l17-6 14 5v5l-16 5-15-5z"/><path fill="#85a369" d="M2 34l17-6 14 5-16 6z"/><path fill="#7d604c" d="M14 21h4v13h-4z"/><path fill="#3e7959" d="M4 21V12h5V7h12v4h5v12h-7v4H9v-6z"/><path fill="#eba572" d="M8 15h4v4H8zm10-3h4v4h-4z"/>';
+}
+
+function tradeStreet(buildings) {
+  if (!buildings.length) return "";
+  const tiles=buildings.slice(-10).map((b,i)=>`<g transform="translate(${4+i*33} 0)">${streetBuilding(b)}</g>`).join("");
+  const bakeries=buildings.filter(b=>b==="bakery").length;
+  return `<div class="trade-street"><strong>職人街</strong><small>パン工房 ${bakeries}軒 · 果樹園 ${buildings.length-bakeries}区画</small><svg viewBox="0 0 340 48" aria-hidden="true"><path fill="#bbd598" d="M0 33h340v15H0z"/><path stroke="#c09d73" stroke-width="3" d="M0 43h340"/>${tiles}</svg></div>`;
+}
+
+function depotScene(count,level) {
+  const crate=(x,y)=>`<g transform="translate(${x} ${y})"><path fill="#bb784d" stroke="#684e3b" d="M0 0h12v9H0z"/><path stroke="#f1c38b" stroke-width="2" d="M1 2h10M2 8l8-6"/></g>`;
+  const stack=n=>Array.from({length:Math.min(n,18)},(_,i)=>crate(14+(i%5)*13,68-Math.floor(i/5)*10)).join("");
+  return `<svg class="trade-scene" viewBox="0 0 320 84" aria-hidden="true"><path fill="#dfede9" d="M0 0h320v84H0z"/><path fill="#c4d9b4" d="M0 54l42-17 34 11 55-19 52 21 50-13 87 20v27H0z"/><path fill="#97b68c" d="M0 58h320v26H0z"/><path fill="#d9c294" d="M0 72h320v9H0z"/><path fill="#739487" d="M8 34h72v4H8zM10 39h3v29h-3zM75 39h3v29h-3z"/>${stack(count)}
+    <g class="trade-cart">${level?'<path fill="#bc7950" stroke="#62493a" stroke-width="2" d="M119 56h39l-4 13h-29z"/><path stroke="#674f43" stroke-width="3" d="M157 60l10-7"/><path fill="#414e4d" d="M124 69h8v7h-8zm23 0h8v7h-8z"/>':'<path fill="#a87a51" d="M129 65h21v6h-21z"/>'}${count||level===2?crate(132,49):""}${level===2?'<path fill="#314f60" d="M162 53h8v13h-8zM163 65h3v8h-3zm6 0h3v8h-3z"/><path fill="#c89066" d="M162 45h8v8h-8z"/><path fill="#ba6247" d="M161 44h10v4h-10z"/>':""}</g>
+    <path fill="#d9ac7a" d="M230 41h68v31h-68z"/><path fill="#687c7d" d="M225 43l14-20h48l15 20z"/><path fill="#af5140" d="M225 42h77v6h-77z"/><path fill="#f1d4a4" d="M232 42h9v6h-9zm19 0h9v6h-9zm19 0h9v6h-9zm19 0h9v6h-9z"/><path fill="#5a655e" d="M239 52h14v13h-14zm25 0h15v20h-15z"/><path fill="#e5b553" d="M287 63h10v4h-10zm-3 5h14v4h-14z"/></svg>`;
+}
+
+let tradeMessage="";
+function renderTradeDepot(records) {
+  const el=document.getElementById("tradeDepot"); if(!el) return;
+  let t=normalizeTrade(state.trade);
+  if(t.level===2) t=tradeAutoDeliver(t,records);
+  const waiting=t.level===2?0:tradeQueue(t,records).length, capacity=t.level?6:2,coins=tradeCoins(t);
+  const btn=(action,icon,label,enabled)=>`<button type="button" class="ghost-btn" data-trade="${action}" data-action="trade" ${enabled?"":"disabled"}><i data-lucide="${icon}"></i>${label}</button>`;
+  const next=t.level===0?6:t.level===1?18:12;
+  el.innerHTML=`<div class="camp-map-head"><h3>街の交易所</h3><strong>${coins} コイン</strong></div>${depotScene(waiting,t.level)}
+    <div class="trade-readout"><span>集荷場 <b>${waiting}箱</b></span><span>${["手運び","荷車","配達人"][t.level]}</span><span>市場 <b>配送済み ${t.delivered.length}箱</b></span></div>
+    <p>${t.level===2?"配達人が自動配送中。職人街の次の建物を選べます。":!waiting?"タスク・日課を1つ完了すると、木箱が1箱届きます。":waiting>capacity?`積み残し ${waiting-capacity}箱。倉庫で次の便を待っています。`:"市場の受取価格：1箱につき3コイン"}</p>
+    <div class="trade-buttons">${t.level<2?btn("ship","package-check",`${Math.min(capacity,waiting)}箱を運ぶ`,waiting>0):""}${t.level===0?btn("cart","shopping-cart","荷車を買う · 6",coins>=6):t.level===1?btn("hire","user-round-plus","配達人を雇う · 18",coins>=18):btn("bakery","store","パン工房を建てる · 12",coins>=12)+btn("garden","trees","果樹園を造る · 12",coins>=12)}</div>
+    <small>${["荷車で1便の積載量が2箱から6箱に","配達人は新しい木箱も自動で換金","建設した施設は冒険マップの職人街へ"][t.level]}${coins<next?` · あと${next-coins}コイン`:""}</small><output class="trade-receipt" role="status">${tradeMessage}</output>`;
+}
+
 function renderCampMap(records) {
+  renderTradeDepot(records);
   const root=document.getElementById("campMap");
   if (!root) return;
   const days=campDays(records).reverse(),total=days.length;
   const header=`<div class="camp-map-head"><h3>冒険の街</h3><strong>累計 ${total} 拠点</strong></div>`;
-  if(!total){root.innerHTML=header+'<p>タスクか日課を完了すると、最初の拠点が建ちます。</p>';return;}
+  const street=tradeStreet(state.trade?.buildings||[]);
+  if(!total){root.innerHTML=header+'<p>タスクか日課を完了すると、最初の拠点が建ちます。</p>'+street;return;}
   let visible=cityRegion?days.filter(d=>d.day>=cityRegion[0]&&d.day<=cityRegion[1]):days;
   if(!visible.length){cityRegion=null;visible=days;}
   const blocks=cityBlocks(visible),points=blocks.map((_,i)=>cityPoint(i)),h=22+66*Math.ceil(blocks.length/4);
@@ -213,7 +251,7 @@ function renderCampMap(records) {
     return `<button type="button" class="city-node ${end===latest?"is-latest":""}" style="left:${points[i].x/360*100}%;top:${points[i].y/h*100}%" data-action="${group?"city-region":"city-select"}" data-id="${start}" data-end="${end}" aria-label="${label}" ${group?"":`aria-pressed="${start===selected.day}"`}>${campArt(stage)}<b>${group?block.length+"拠点":start.slice(5).replace("-","/")}</b></button>`;
   }).join("");
   root.innerHTML=header+`<div class="city-atlas" style="aspect-ratio:360/${h}">${cityLandscape(points,h,total)}${nodes}</div>
-    <div class="city-key"><span>起点 ${first.replaceAll("-","/")}</span><span>最新 ${latest.replaceAll("-","/")}</span></div>
+    ${street}<div class="city-key"><span>起点 ${first.replaceAll("-","/")}</span><span>最新 ${latest.replaceAll("-","/")}</span></div>
     <p class="city-milestone">${next?`次の建設：${next[1]}（あと${next[0]-total}日分の拠点）`:"噴水広場・風車・川の橋が完成"}</p>
     ${cityRegion?'<button type="button" class="ghost-btn" data-action="city-all">街全体に戻る</button>':""}
     <div class="city-inspect"><div><strong>${selected.day} · ${expeditionStages[selected.stage].name}</strong><small>直近 ${selected.counts[0]}件　第二象限 ${selected.counts[1]}件　日課 ${selected.counts[2]}回</small></div><button type="button" class="ghost-btn" data-action="camp-day" data-id="${selected.day}">達成記録へ</button></div>`;
@@ -232,7 +270,7 @@ function renderRouteBoard(near = routeCandidates[0], future = routeCandidates[1]
   const stamps = ["直近の完了","第2象限の完了","日課の完了"].map((label,i)=>`<li class="${counts[i]?"lit":""}"><i data-lucide="${counts[i]?"circle-check":"circle"}"></i>${label}<b>${counts[i]}件</b></li>`).join("");
   const grew=root.dataset?.day===day && stage>Number(root.dataset.stage);
   if(root.dataset){root.dataset.day=day;root.dataset.stage=String(stage);}
-  root.innerHTML = `<div class="route-scene"><span class="camp-plot ${grew?"camp-built":""}">${campArt(stage)}</span><div><small>${historical?"この日の":"今日の"}拠点 · ${stage}/3</small><h3>${meta.name}</h3><button type="button" class="camp-map-link" data-action="camp-map">冒険マップへ →</button></div><ol aria-label="拠点の達成条件">${stamps}</ol></div>
+  root.innerHTML = `<div class="route-scene"><span class="camp-plot ${grew?"camp-built":""}">${campArt(stage)}</span><div><small>${historical?"この日の":"今日の"}拠点 · ${stage}/3</small><h3>${meta.name}</h3><div class="camp-links"><button type="button" class="camp-map-link" data-action="camp-map">冒険マップへ →</button><button type="button" class="camp-map-link" data-action="camp-trade">交易所へ →</button></div></div><ol aria-label="拠点の達成条件">${stamps}</ol></div>
     ${historical ? "" : active ? '<button type="button" class="ghost-btn" data-action="route-timer"><i data-lucide="timer"></i>集中タイマーへ</button>' : `<div class="route-choice" role="group" aria-label="次の5分の使い方">${gate("near","直近を進める","flag")}${gate("future","未来に投資","sprout")}</div><div class="route-launch"><div><small>${stage===3?"本日の拠点完成":"次の5分"} · ${selected==="future"?"第2象限":"直近のTo do"}</small><strong>${task?escapeHtml(task.title):"対象のタスクはありません"}</strong></div>${task?`<button type="button" class="primary-btn" data-action="desk-start" data-id="${escapeAttr(task.id)}"><i data-lucide="play"></i>5分始める</button>`:""}</div>`}`;
   if (!historical && !active && !task) root.querySelector(".route-launch")?.insertAdjacentHTML("beforeend",
     '<button type="button" class="ghost-btn" data-action="route-add"><i data-lucide="plus"></i>タスクを書く</button>');
@@ -330,9 +368,21 @@ document.addEventListener("DOMContentLoaded", () => {
     const button = event.target.closest("[data-action]");
     if (!button) return;
     const action = button.dataset.action;
-    if(action==="camp-map"){
+    if(action==="trade"){
+      const records=executionRecords(),prev=state.trade,key=button.dataset.trade,next=tradeAction(prev,records,key);
+      if(!next) return;
+      state.trade=next;
+      if(!saveState()){state.trade=prev;return;}
+      tradeMessage=key==="ship"?`市場に届けました。+${(next.delivered.length-(prev?.delivered.length||0))*3}コイン`:key==="cart"?"荷車が到着しました。":key==="hire"?"配達人が仕事を始めました。":key==="garden"?"職人街に果樹園ができました。":"職人街にパン工房ができました。";
+      renderCampMap(records); refreshIcons();
+      const depot=document.getElementById("tradeDepot");
+      if(!window.matchMedia("(prefers-reduced-motion: reduce)").matches)
+        depot.querySelector(key==="ship"||key==="hire"?".trade-cart":".trade-receipt")?.animate?.(key==="ship"||key==="hire"?[{transform:"translateX(-48px)"},{transform:"translateX(72px)"},{transform:"translateX(0)"}]:[{opacity:0},{opacity:1}],{duration:550,easing:"ease-out"});
+      (depot.querySelector(`[data-trade="${key}"]:enabled`)||depot.querySelector("button:enabled")||depot).focus({preventScroll:true});
+    }
+    if(action==="camp-map"||action==="camp-trade"){
       if(uiConfig.hideQuests) document.getElementById("gameDetailsToggle").click();
-      document.getElementById("campMap").focus();
+      document.getElementById(action==="camp-map"?"campMap":"tradeDepot").focus();
     }
     if(["city-region","city-all","city-select"].includes(action)){
       if(action==="city-select") citySelected=button.dataset.id;

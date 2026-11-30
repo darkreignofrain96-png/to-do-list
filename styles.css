@@ -2057,5 +2057,19 @@ svg {
 .city-key,.city-inspect { display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap; }.city-key { max-width:560px;margin:auto;color:#4b6055;font-size:12px; }
 .city-inspect { border-top:1px solid #ccdbd1;padding-top:10px; }.city-inspect small {display:block;margin-top:4px;color:#496257;}.city-inspect button { min-height:44px; }
 .city-milestone { color:#795016;font-size:13px;margin:12px 0; }
+.trade-depot { border-top:1px solid #b7ccc3;padding:16px 0;scroll-margin-top:100px; }
+.trade-depot .camp-map-head strong { color:#79501a; }
+.trade-scene,.trade-readout,.trade-street svg { display:block;width:100%;max-width:560px;margin-inline:auto; }
+.trade-scene { margin-top:10px;border-radius:5px;shape-rendering:crispEdges; }
+.trade-readout { display:flex;align-items:baseline;justify-content:space-between;gap:5px;flex-wrap:wrap;border-bottom:1px solid #c9d6c9;padding-block:7px;color:#40564c;font-size:12px; }
+.trade-buttons,.camp-links { display:flex;flex-wrap:wrap;gap:8px; }
+.trade-buttons button { min-height:44px;white-space:normal; }
+.trade-buttons button:enabled { border-color:#578777;color:#164e3c; }
+.trade-buttons button:disabled { opacity:.68; }
+.trade-depot p { margin:12px 0 8px;font-size:14px; }
+.trade-depot>small,.trade-receipt { display:block;margin-top:6px;color:#44604f;font-size:13px; }
+.trade-receipt:not(:empty) { color:#80511d;font-weight:650; }
+.trade-street { max-width:560px;margin:8px auto; }
+.trade-street small { margin-left:8px; }.trade-street svg { background:#eff6e9;max-height:80px; }
 .camp-built { animation:camp-rise .6s ease-out; } @keyframes camp-rise { from{transform:translateY(6px) scale(.85)}to{transform:none} }
 @media(prefers-reduced-motion:reduce){.camp-built{animation:none}}
