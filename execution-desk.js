@@ -107,12 +107,17 @@ function renderGoalCompanion() {
   if (!project) { root.innerHTML = '<button class="ghost-btn" type="button" data-action="open-planner-book"><i data-lucide="book-open"></i><span>目標を書く</span></button>'; return; }
   let progress;
   try { progress = goalProgress(project); } catch { root.innerHTML = '<p>目的の保存データを確認してください。成長設定は変更していません。</p>'; return; }
-  const { xp, stage, plan } = progress;
-  const path = Object.hasOwn(goalPaths, plan.characterPath) ? plan.characterPath : "create";
-  const next = evolutionThresholds[stage + 1];
-  const open = root.querySelector("details")?.open;
-  root.innerHTML = `<div class="goal-companion-overview">${goalCharacter(path, stage)}<div class="goal-companion-copy"><label for="growthProject">育てる目標</label><select id="growthProject" aria-label="育てる目標">${state.projects.map(item => `<option value="${escapeAttr(item.id)}" ${item.id === project.id ? "selected" : ""}>${escapeHtml(item.name)}</option>`).join("")}</select><p>${escapeHtml(project.purpose || plan.vision || "今日の一歩を、未来へ")}</p></div><div class="goal-evolution"><strong>${goalPaths[path].name}の${evolutionNames[stage]}</strong><span>${xp} 目標XP${next ? ` / 次の進化まで ${next - xp}` : " / 最終進化"}</span><progress max="${next ? next - evolutionThresholds[stage] : 1}" value="${next ? xp - evolutionThresholds[stage] : 1}" aria-label="目標に向けた成長"></progress><small>完了 ${progress.tasks}件・第2象限 ${progress.q2}件・関連日課 ${progress.routines}回</small></div></div>
-    <details class="goal-growth-settings" ${open ? "open" : ""}><summary>成長の方向・関連する日課・始めるきっかけ</summary><div class="goal-settings-grid"><label class="field"><span>成長の方向</span><select data-goal-setting="characterPath">${Object.entries(goalPaths).map(([key, value]) => `<option value="${key}" ${key === path ? "selected" : ""}>${value.name}</option>`).join("")}</select></label><label class="field"><span>いつ・何をした後に</span><textarea data-goal-setting="actionCue" rows="1" placeholder="例：朝のコーヒーを飲んだら">${escapeHtml(plan.actionCue || "")}</textarea></label><label class="field"><span>最初の小さな一歩</span><textarea data-goal-setting="firstAction" rows="1" placeholder="例：見出しを1つ書く">${escapeHtml(plan.firstAction || "")}</textarea></label></div><fieldset><legend>この目標につながる日課</legend>${state.routines.map(routine => `<label class="goal-routine-choice"><input type="checkbox" data-growth-routine="${escapeAttr(routine.id)}" ${(plan.characterRoutineIds || []).includes(routine.id) ? "checked" : ""}/><span>${escapeHtml(routine.title)}</span></label>`).join("") || '<span>日課はまだありません</span>'}</fieldset><p class="muted">関連タスク 20 XP・第2象限 30 XP・関連日課 5 XP。休んだ日の減点はありません。</p></details>`;
+  const day=state.selectedDate, tally=goalTaskTally(project.id,day),plan=progress.plan;
+  const ids=new Set(plan.characterRoutineIds||[]);
+  const entries=executionRecords().filter(r=>r.date===day && (r.type==="task"?r.projectId===project.id:ids.has(r.key.slice(("routine:"+day+":").length))));
+  const open = root.querySelector(".goal-growth-settings")?.open;
+  const logged=root.querySelector(".goal-day-log")?.open;
+  root.innerHTML = `<div class="ledger-head"><label for="growthProject">目的別の進み具合</label><select id="growthProject">${state.projects.map(p=>`<option value="${escapeAttr(p.id)}" ${p.id===project.id?"selected":""}>${escapeHtml(p.name)}</option>`).join("")}</select></div>
+    ${project.purpose||plan.vision?`<p class="ledger-purpose">${escapeHtml(project.purpose||plan.vision)}</p>`:""}
+    <div class="ledger-count"><i data-lucide="circle-check"></i><strong>${tally.done}<small> / ${tally.total}件</small></strong><span>関連タスク完了</span></div>
+    ${tally.total?`<progress class="ledger-meter" value="${tally.done}" max="${tally.total}" aria-label="関連タスクの完了数"></progress>`:'<p class="muted">この目的に紐づいたタスクはまだありません。</p>'}
+    ${entries.length?`<details class="goal-day-log" ${logged?"open":""}><summary>${formatMonthDay(day)}に達成した行動 · ${entries.length}件</summary><ul>${entries.map(r=>`<li>${escapeHtml(r.title)}</li>`).join("")}</ul></details>`:""}
+    <details class="goal-growth-settings" ${open ? "open" : ""}><summary>関連する日課・始めるきっかけ</summary><div class="goal-settings-grid"><label class="field"><span>いつ・何をした後に</span><textarea data-goal-setting="actionCue" rows="1" placeholder="例：朝のコーヒーを飲んだら">${escapeHtml(plan.actionCue || "")}</textarea></label><label class="field"><span>最初の小さな一歩</span><textarea data-goal-setting="firstAction" rows="1" placeholder="例：見出しを1つ書く">${escapeHtml(plan.firstAction || "")}</textarea></label></div><fieldset><legend>この目標につながる日課</legend>${state.routines.map(routine => `<label class="goal-routine-choice"><input type="checkbox" data-growth-routine="${escapeAttr(routine.id)}" ${(plan.characterRoutineIds || []).includes(routine.id) ? "checked" : ""}/><span>${escapeHtml(routine.title)}</span></label>`).join("") || '<span>日課はまだありません</span>'}</fieldset></details>`;
   root.querySelectorAll("textarea").forEach(growDeskTextarea);
 }
 
@@ -298,24 +303,20 @@ function renderRouteBoard(near = routeCandidates[0], future = routeCandidates[1]
   const root = document.getElementById("routeBoard");
   if (!root) return;
   const day = state.selectedDate, historical = day !== todayISO();
-  const {counts,stage} = expeditionProgress(state.tasks,state.routineLog,day);
   const pinned=uiConfig.nextTaskDate===day && uiConfig.nextTaskId;
   const selected = routeChoice || (future && future.id===pinned ? "future" : near ? "near" : "future");
   const task = selected === "future" ? future : near;
   const active = sprint && sprint.status !== "finished";
-  const meta = expeditionStages[stage];
   const gate = (key,label,icon) => `<button type="button" data-action="route-choice" data-route="${key}" aria-pressed="${selected===key}"><i data-lucide="${icon}"></i>${label}</button>`;
-  const stamps = ["直近の完了","第2象限の完了","日課の完了"].map((label,i)=>`<li class="${counts[i]?"lit":""}"><i data-lucide="${counts[i]?"circle-check":"circle"}"></i>${label}<b>${counts[i]}件</b></li>`).join("");
-  const grew=root.dataset?.day===day && stage>Number(root.dataset.stage);
-  if(root.dataset){root.dataset.day=day;root.dataset.stage=String(stage);}
-  const scene=`<div class="route-scene"><span class="camp-plot ${grew?"camp-built":""}">${campArt(stage)}</span><div><small>${historical?"この日の":"今日の"}拠点 · ${stage}/3</small><h3>${meta.name}</h3><div class="camp-links"><button type="button" class="camp-map-link" data-action="camp-map">冒険マップへ →</button><button type="button" class="camp-map-link" data-action="camp-trade">交易所へ →</button></div></div><ol aria-label="拠点の達成条件">${stamps}</ol></div>`;
+  // Historical views keep the goal ledger and do not offer a new sprint.
   const pool=routePools[selected==="future"?1:0];
   const picker=pool.length>1?`<label class="nudge-picker">別の候補<select data-route-pick="${selected}">${pool.map(t=>`<option value="${escapeAttr(t.id)}" ${t.id===task?.id?"selected":""}>${escapeHtml(t.title)}</option>`).join("")}</select></label>`:"";
   const focusTask=active?findTask(sprint.taskId):task;
-  const cue=focusTask?`<p class="nudge-cue"><small>${focusTask.nextAction?.trim()?"自分で決めた一歩":"着手のヒント"}</small>${escapeHtml(firstMove(focusTask))}</p>`:"";
+  const goal=focusTask?.projectId && state.projects.find(p=>p.id===focusTask.projectId);
+  const cue=focusTask?`${goal?`<small class="linked-purpose">目的：${escapeHtml(goal.name)}</small>`:""}<p class="nudge-cue"><small>${focusTask.nextAction?.trim()?"自分で決めた一歩":"着手のヒント"}</small>${escapeHtml(firstMove(focusTask))}</p>`:"";
   const launch=active?`<div class="route-launch nudge-launch"><div><small>${sprint.status==="paused"?"休憩中":"いま取り組んでいること"}</small><strong>${escapeHtml(focusTask?.title||"集中タイム")}</strong>${cue}</div><button type="button" class="ghost-btn" data-action="route-timer"><i data-lucide="timer"></i>集中タイマーへ</button></div>`:
     `<div class="route-choice" role="group" aria-label="取り組む領域">${gate("near","直近のTo do","flag")}${gate("future","第二象限","sprout")}</div><div class="route-launch nudge-launch"><div><small>今やる1件</small><strong>${task?escapeHtml(task.title):"対象のタスクはありません"}</strong>${cue}</div>${task?`<div class="nudge-actions"><button type="button" class="primary-btn" data-action="desk-start" data-minutes="2" data-id="${escapeAttr(task.id)}"><i data-lucide="play"></i>まず2分始める</button>${picker}</div>`:""}</div>`;
-  root.innerHTML=(historical?"":launch)+scene;
+  root.innerHTML=historical?"":launch;
   if (!historical && !active && !task) root.querySelector(".route-launch")?.insertAdjacentHTML("beforeend",
     '<button type="button" class="ghost-btn" data-action="route-add"><i data-lucide="plus"></i>タスクを書く</button>');
 }

@@ -36,6 +36,17 @@ function planner() {
   return s;
 }
 
+test('completion names the real goal and only counts its linked completed tasks',()=>{
+  const {run}=todo();
+  run(`const day=todayISO();state.selectedDate=day;state.projects=[{id:"p",name:"新規開業",notes:""}];
+    state.tasks=[{id:"a",title:"A",projectId:"p",status:"未着手"},{id:"b",title:"B",projectId:"p",status:"未着手"},{id:"c",title:"C",projectId:"",status:"未着手"}];
+    const msg=t=>{const before=gameProgress();setTaskStatus(t,"完了",day);return rewardMessage(before,gameProgress(),t);};`);
+  assert.equal(run("msg(state.tasks[0])"),"新規開業：関連タスク 1/2件完了");
+  assert.match(run("msg(state.tasks[2])"),/今日のタスク 2件完了/);
+  assert.equal(run("msg(state.tasks[1])"),"新規開業：関連タスク全2件を完了");
+  assert.equal(run('setTaskStatus(state.tasks[0],"未着手",day);goalTaskTally("p",day).done'),1);
+});
+
 test('real completion controls build the street without trading; undo and reload rebuild the same street',()=>{
   const {run}=todo();
   run(`const day=todayISO();state.selectedDate=day;
@@ -46,9 +57,9 @@ test('real completion controls build the street without trading; undo and reload
     const routine=done=>toggle("[data-routine-toggle]",{routineToggle:"r"},done);
     toggleTask("a",true);toggleTask("a",true);toggleTask("b",true);`);
   assert.equal(run('gameProgress().road.units'),3);
-  assert.match(run('notices.at(-1)'),/建設 \+2（3\/4）/);
+  assert.match(run('notices.at(-1)'),/タスク 2件完了/);
   run('routine(true)');
-  assert.match(run('notices.at(-1)'),/宿屋が完成/);
+  assert.match(run('notices.at(-1)'),/日課 1件達成/);
   assert.match(run('document.getElementById("campMap").innerHTML'),/完成 1棟/);
   assert.match(run('document.getElementById("roadWork").innerHTML'),/図書館を建設中/);
   run('state=normalizeState(JSON.parse(localStorage.getItem(STORAGE_KEY)));render();');
@@ -163,7 +174,7 @@ test('first step favors the written action, escapes it and previews alternatives
   assert.match(run('html'),/&lt;自分の一歩&gt;/);
   assert.match(run('html'),/data-route-pick="near"/);
   assert.match(run('html'),/data-minutes="2"/);
-  assert.equal(run('html.indexOf("今やる1件")<html.indexOf("今日の拠点")'),true);
+  assert.doesNotMatch(run('html'),/今日の拠点|交易所/);
   assert.equal(run('JSON.stringify(state)===initial'),true);
 });
 

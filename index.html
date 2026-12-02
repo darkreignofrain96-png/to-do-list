@@ -4,11 +4,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>To do List | 日課・四象限・ガント</title>
-    <link rel="stylesheet" href="styles.css?v=20261202-2" />
+    <link rel="stylesheet" href="styles.css?v=20261202-3" />
     <script defer src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-    <script defer src="execution-desk.js?v=20261202-2"></script>
-    <script defer src="app.js?v=20261202-2"></script>
+    <script defer src="execution-desk.js?v=20261202-3"></script>
+    <script defer src="app.js?v=20261202-3"></script>
     <script defer src="site-tools.js?v=20261104-2"></script>
   </head>
   <body>
@@ -110,7 +110,7 @@
               </div>
 
               <section id="routeBoard" class="route-board" aria-label="今日の作戦"></section>
-              <section id="roadWork" class="road-work" aria-label="達成で育つ街道"></section>
+              <section id="goalCompanion" class="goal-companion goal-ledger" aria-label="目的別の進み具合"></section>
               <details class="goal-note" open><summary>今月と今日の目標</summary><div class="today-goal-grid">
                 <label class="field monthly-goal-field">
                   <span>今月の目標 <strong id="monthlyGoalMonth"></strong></span>
@@ -140,20 +140,26 @@
             </section>
 
             <section id="plannerToday" class="planner-today" aria-label="手帳の目標と行動"></section>
-            <section id="goalCompanion" class="goal-companion" aria-label="目標とキャラクターの成長"></section>
             <section class="progress-hub" aria-labelledby="progressTitle">
               <div class="progress-heading">
-                <div><span class="progress-eyebrow">YOUR ADVENTURE</span><h2 id="progressTitle">冒険の記録</h2></div>
-                <label class="progress-toggle"><input id="gameDetailsToggle" type="checkbox" checked />マップ・クエスト</label>
+                <div><h2 id="progressTitle">達成記録</h2></div>
               </div>
+              <details class="legacy-records"><summary>以前の冒険記録</summary>
+              <label class="progress-toggle"><input id="gameDetailsToggle" type="checkbox" checked />マップ・クエスト</label>
               <div id="growthSummary" class="growth-summary"></div>
               <div id="gameDetails">
+                <section id="roadWork" class="road-work" aria-label="達成で育つ街道"></section>
                 <div id="adventureMap" class="adventure-map" aria-label="レベルの冒険マップ"></div>
                 <section id="campMap" class="camp-map" tabindex="-1" aria-label="冒険マップの拠点履歴"></section>
                 <section id="tradeDepot" class="trade-depot" tabindex="-1" aria-label="街の交易所"></section>
                 <div class="quest-board-heading"><h3>デイリークエスト</h3><span id="questClearCount"></span></div>
                 <div id="dailyQuests" class="daily-quests"></div>
                 <div class="progress-bottom"><div id="activityWeek" class="activity-week"></div><span id="questEncouragement"></span></div>
+                <details id="achievementDetails" class="achievement-details">
+                  <summary><i data-lucide="award"></i><span id="achievementSummary">実績</span></summary>
+                  <div id="achievementList" class="achievement-list"></div>
+                </details>
+              </div></details>
                 <section class="execution-history" aria-labelledby="historyTitle">
                   <div class="history-heading"><div><h3 id="historyTitle">実行の足あと</h3><p id="historyLifetime"></p></div><div class="history-period"><button class="icon-only" type="button" data-action="history-prev" aria-label="前の月" title="前の月"><i data-lucide="chevron-left"></i></button><input id="historyMonth" type="month" aria-label="実行記録の月" /><button class="icon-only" type="button" data-action="history-next" aria-label="次の月" title="次の月"><i data-lucide="chevron-right"></i></button><button class="ghost-btn compact" type="button" data-action="history-current">今月</button></div></div>
                   <div id="historyStats" class="history-stats"></div>
@@ -164,12 +170,6 @@
                   <div class="history-footer"><div class="entry-modes" role="group" aria-label="実行ログの表示期間"><button type="button" data-action="history-month-log">月の一覧</button><button id="historyUndated" type="button" data-action="history-undated"></button></div></div>
                   <details class="history-project-details"><summary>目的別の達成</summary><div id="historyProjects"></div></details>
                 </section>
-                <details id="achievementDetails" class="achievement-details">
-                  <summary><i data-lucide="award"></i><span id="achievementSummary">実績</span><i data-lucide="chevron-down"></i></summary>
-                  <div id="achievementList" class="achievement-list"></div>
-                  <p class="xp-rules">タスク完了 20 XP・第2象限は 30 XP・日課は1件1日 5 XP。保存された完了記録を集計します。取り消し・削除は再計算され、休んだ日による減点はありません。</p>
-                </details>
-              </div>
             </section>
 
             <section class="metrics-row" aria-label="今日の状態">
@@ -499,7 +499,7 @@
 
     <dialog id="quickAddDialog" class="settings-dialog quick-add-dialog" aria-labelledby="quickAddTitle">
       <form id="mobileQuickForm">
-        <div class="dialog-head"><div><p class="eyebrow">NEW QUEST</p><h2 id="quickAddTitle">次の一歩を追加</h2></div><button class="icon-only" type="button" data-action="close-quick-add" aria-label="閉じる" title="閉じる"><i data-lucide="x"></i></button></div>
+        <div class="dialog-head"><div><h2 id="quickAddTitle">次の一歩を追加</h2></div><button class="icon-only" type="button" data-action="close-quick-add" aria-label="閉じる" title="閉じる"><i data-lucide="x"></i></button></div>
         <label class="field"><span>やること</span><input name="title" type="text" maxlength="300" autocomplete="off" placeholder="まず5分で進められること" required /></label>
         <div class="quick-add-grid">
           <label class="field"><span>象限</span><select name="quadrant"><option value="q1">第1象限・緊急で重要</option><option value="q2">第2象限・未来への投資</option><option value="q3">第3象限・緊急</option><option value="q4">第4象限・その他</option></select></label>

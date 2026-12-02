@@ -2083,6 +2083,15 @@ svg {
 .nudge-picker { display:grid;gap:3px;font-size:12px;color:#425b56;max-width:100%;min-width:0; }
 .nudge-picker select { width:100%;max-width:250px;min-width:0;min-height:44px; }
 .nudge-actions button,.route-choice button { min-height:44px; }
+.goal-ledger {padding:14px 0;border-block:1px solid #cddbd9;margin:12px 0;min-width:0;}
+.ledger-head,.ledger-count {display:flex;gap:8px;align-items:center;flex-wrap:wrap;}
+.ledger-head label {font-weight:650;color:#324943;}.ledger-head select{min-height:44px;max-width:100%;min-width:0;}
+.ledger-count {color:#17634e;margin-top:8px;}.ledger-count strong {font-size:23px;}.ledger-count small,.ledger-count span {font-size:13px;}
+.ledger-meter {width:100%;height:9px;accent-color:#248167;margin:6px 0;}
+.ledger-purpose,.goal-day-log li {overflow-wrap:anywhere;}.ledger-purpose {margin:6px 0;}
+.goal-day-log summary,.legacy-records summary {cursor:pointer;padding:8px 0;}
+.goal-day-log {font-size:14px;}.legacy-records {font-size:13px;color:#45595a;}
+@media(prefers-reduced-motion:no-preference){.goal-advanced .ledger-count {animation:goal-confirm .8s ease-out;}@keyframes goal-confirm{from{background:#cdefdc;}to{background:transparent;}}}
 @media(max-width:520px){.nudge-actions {display:grid;grid-template-columns:minmax(0,1fr);}.nudge-picker {grid-template-columns:auto minmax(0,1fr);align-items:center;gap:8px;}.nudge-picker select{max-width:100%;}}
 .camp-built { animation:camp-rise .6s ease-out; } @keyframes camp-rise { from{transform:translateY(6px) scale(.85)}to{transform:none} }
 @media(prefers-reduced-motion:reduce){.camp-built{animation:none}}

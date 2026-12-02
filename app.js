@@ -931,7 +931,7 @@ function handleTaskDialogSubmit(event) {
 
   closeTaskDialog();
   if (saveAndRender() && beforeCompletion) {
-    const after = gameProgress(), message = rewardMessage(beforeCompletion, after);
+    const after = gameProgress(), message = rewardMessage(beforeCompletion, after, next);
     if (message) { showNotice(message); celebrateProgress(beforeCompletion, after); }
   }
 }
@@ -2170,7 +2170,7 @@ function setTaskDone(taskId, done) {
   const previousTrade = state.trade;
   setTaskStatus(task, done ? "完了" : "未着手", state.selectedDate);
   if (!saveAndRender()) { Object.assign(task,previous); state.trade=previousTrade; render(); return; }
-  const after = gameProgress(), reward = done ? rewardMessage(before, after) : "";
+  const after = gameProgress(), reward = done ? rewardMessage(before, after, task) : "";
   if (reward) celebrateProgress(before, after);
   showNotice(done ? `${reward ? `${reward} · ` : ""}完了：${task.title}` : `未完了に戻しました：${task.title}`, () => {
     const current = findTask(taskId);
@@ -2237,16 +2237,25 @@ function gameProgress(date = state.selectedDate) {
   return {
     road: roadWork(executionRecords(cutoff), cutoff),
     totalXP, level: Math.floor(totalXP / 100) + 1, levelXP: totalXP % 100,
-    dailyXP: byDate.get(date) || 0, quests, badges,
+    dailyXP: byDate.get(date) || 0, dailyTaskCount:dailyTasks.length, dailyRoutineCount, quests, badges,
     week: dateWindow(date, 7).map((day) => ({ date: day, xp: byDate.get(day) || 0 })),
   };
 }
 
-function rewardMessage(before, after) {
-  const gain = after.totalXP - before.totalXP;
-  if (gain <= 0) return "";
-  const unlocked = after.badges.filter((badge, i) => badge.value >= badge.target && before.badges[i].value < badge.target);
-  return [`+${gain} XP`, roadReward(before,after), after.level > before.level ? `レベル ${after.level} に到達` : "", ...unlocked.map((badge) => `実績「${badge.title}」獲得`)].filter(Boolean).join(" · ");
+function goalTaskTally(projectId,day) {
+  const linked=state.tasks.filter(t=>t.projectId===projectId && (!t.createdAt || t.createdAt<=day));
+  return {total:linked.length,done:linked.filter(t=>t.status==="完了" && (t.completedAt?t.completedAt<=day && t.completedAt<=todayISO():day===todayISO())).length};
+}
+
+function rewardMessage(before, after, task) {
+  if(after.totalXP<=before.totalXP) return "";
+  const project=task && state.projects.find(p=>p.id===task.projectId);
+  if(project){
+    const {done,total}=goalTaskTally(project.id,state.selectedDate);
+    if(total) return done===total?`${project.name}：関連タスク全${total}件を完了`:`${project.name}：関連タスク ${done}/${total}件完了`;
+  }
+  const when=state.selectedDate===todayISO()?"今日":formatMonthDay(state.selectedDate);
+  return after.dailyRoutineCount>before.dailyRoutineCount?`${when}の日課 ${after.dailyRoutineCount}件達成`:`${when}のタスク ${after.dailyTaskCount}件完了`;
 }
 
 function roadReward(before, after) {
@@ -2266,30 +2275,20 @@ function adventureStage(level) {
 
 function clearProgressCelebration() {
   clearTimeout(celebrationTimer);
-  $("#growthSummary")?.classList?.remove("is-celebrating");
+  $("#goalCompanion")?.classList?.remove("goal-advanced");
   const popup = $("#questReward");
   if (popup) popup.hidden = true;
 }
 
-function celebrateProgress(before, after) {
-  const summary = $("#growthSummary");
+function celebrateProgress() {
+  const summary = $("#goalCompanion");
   if (!summary?.classList) return;
   clearTimeout(celebrationTimer);
-  summary.classList.remove("is-celebrating");
+  summary.classList.remove("goal-advanced");
   // Reset the short highlight so consecutive completions get distinct feedback.
   void summary.offsetWidth;
-  summary.classList.add("is-celebrating");
-  const popup = $("#questReward");
-  if (popup && before && after && !uiConfig.hideQuests) {
-    const allClear = after.quests.every((quest) => quest.done) && !before.quests.every((quest) => quest.done);
-    const levelUp = after.level > before.level;
-    popup.innerHTML = `<div class="reward-sparkles">${Array.from({length: 12}, (_, i) => `<span style="--i:${i}"></span>`).join("")}</div><i data-lucide="${levelUp ? "crown" : allClear ? "trophy" : "sparkles"}"></i><strong>${levelUp ? "LEVEL UP!" : allClear ? "ALL QUESTS CLEAR!" : "QUEST COMPLETE!"}</strong><b>+${after.totalXP - before.totalXP} XP</b><span>${levelUp ? `Lv. ${after.level} · 新しい一歩へ` : allClear ? "今日の冒険、達成！" : "小さな行動が、力になる"}</span>`;
-    const construction = roadReward(before,after);
-    if(construction && popup.lastElementChild) popup.lastElementChild.textContent=construction;
-    popup.hidden = false;
-    refreshIcons();
-  }
-  celebrationTimer = setTimeout(() => { summary.classList.remove("is-celebrating"); if (popup) popup.hidden = true; }, 2600);
+  summary.classList.add("goal-advanced");
+  celebrationTimer = setTimeout(() => summary.classList.remove("goal-advanced"),850);
 }
 
 function renderGameProgress() {
@@ -2380,14 +2379,14 @@ function renderExecutionHistory() {
   $("#historyCalendar").innerHTML = Array.from({length: month.offset}, () => `<span class="history-day-blank" aria-hidden="true"></span>`).join("") + month.days.map((day) => {
     const count = day.tasks + day.routines;
     const future = day.date > todayISO();
-    return `<button type="button" class="history-day ${count ? "has-activity" : ""} ${day.date === todayISO() ? "is-today" : ""}" data-action="history-day" data-id="${day.date}" aria-pressed="${historyDay === day.date}" aria-label="${day.date}、タスク${day.tasks}件、日課${day.routines}回、${day.xp} XP" ${future ? "disabled" : ""}><span>${Number(day.date.slice(-2))}</span><strong>${count ? `${count}<small>完了</small>` : ""}</strong><span class="history-day-dots">${day.tasks ? `<i class="task-key"></i>` : ""}${day.routines ? `<i class="routine-key"></i>` : ""}</span></button>`;
+    return `<button type="button" class="history-day ${count ? "has-activity" : ""} ${day.date === todayISO() ? "is-today" : ""}" data-action="history-day" data-id="${day.date}" aria-pressed="${historyDay === day.date}" aria-label="${day.date}、タスク${day.tasks}件、日課${day.routines}回" ${future ? "disabled" : ""}><span>${Number(day.date.slice(-2))}</span><strong>${count ? `${count}<small>完了</small>` : ""}</strong><span class="history-day-dots">${day.tasks ? `<i class="task-key"></i>` : ""}${day.routines ? `<i class="routine-key"></i>` : ""}</span></button>`;
   }).join("");
   const visible = historyDay === "undated" ? undated : historyDay ? month.records.filter((record) => record.date === historyDay) : month.records;
   $("#historyDayTitle").textContent = historyDay === "undated" ? "日付未記録の完了" : historyDay ? `${formatMonthDay(historyDay)}の達成` : `${formatMonthLabel(historyMonth)}の達成`;
-  $("#historyDayXP").textContent = `${visible.length}件 · ${visible.reduce((sum, record) => sum + record.xp, 0)} XP`;
+  $("#historyDayXP").textContent = `${visible.length}件の達成`;
   $("#historyLog").innerHTML = visible.length ? visible.slice(0, historyLimit).map((record) => {
     const project = state.projects.find((item) => item.id === record.projectId);
-    return `<article class="history-log-item ${record.type}"><span class="history-log-check"><i data-lucide="${record.type === "task" ? "check" : "repeat-2"}"></i></span><div><strong>${escapeHtml(record.title)}</strong><span>${record.date ? formatMonthDay(record.date) : "完了日未記録"} · ${record.type === "routine" ? "日課" : escapeHtml(quadrantMeta[record.quadrant]?.label || "タスク")}${project ? ` · ${escapeHtml(project.name)}` : ""}</span></div><b>+${record.xp}<small>XP</small></b></article>`;
+    return `<article class="history-log-item ${record.type}"><span class="history-log-check"><i data-lucide="${record.type === "task" ? "check" : "repeat-2"}"></i></span><div><strong>${escapeHtml(record.title)}</strong><span>${record.date ? formatMonthDay(record.date) : "完了日未記録"} · ${record.type === "routine" ? "日課" : escapeHtml(quadrantMeta[record.quadrant]?.label || "タスク")}${project ? ` · ${escapeHtml(project.name)}` : ""}</span></div></article>`;
   }).join("") : `<div class="history-empty"><i data-lucide="footprints"></i><p>${historyDay === "undated" ? "日付未記録の完了はありません" : "この期間の完了記録はまだありません"}</p></div>`;
   $("#historyMore").hidden = visible.length <= historyLimit;
   $("#historyUndated").textContent = `日付未記録 ${undated.length}件`;
