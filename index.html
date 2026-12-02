@@ -4,11 +4,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>To do List | 日課・四象限・ガント</title>
-    <link rel="stylesheet" href="styles.css?v=20261202-1" />
+    <link rel="stylesheet" href="styles.css?v=20261202-2" />
     <script defer src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-    <script defer src="execution-desk.js?v=20261202-1"></script>
-    <script defer src="app.js?v=20261202-1"></script>
+    <script defer src="execution-desk.js?v=20261202-2"></script>
+    <script defer src="app.js?v=20261202-2"></script>
     <script defer src="site-tools.js?v=20261104-2"></script>
   </head>
   <body>
@@ -130,10 +130,11 @@
               <div class="sprint-label"><i data-lucide="timer"></i><div><strong id="sprintLabel">小さく始める</strong><span id="sprintTask">今やる1件に集中</span></div></div>
               <output id="sprintClock" class="sprint-clock" aria-label="残り時間">05:00</output>
               <div class="sprint-controls">
-                <select id="sprintDuration" aria-label="集中する時間"><option value="5">5分</option><option value="15">15分</option><option value="25">25分</option></select>
+                <select id="sprintDuration" aria-label="集中する時間"><option value="2">2分</option><option value="5" selected>5分</option><option value="15">15分</option><option value="25">25分</option></select>
                 <button id="sprintStart" class="primary-btn compact" type="button" data-action="sprint-start"><i data-lucide="play"></i><span>集中を始める</span></button>
                 <button id="sprintPause" class="icon-only" type="button" data-action="sprint-pause" title="タイマーを一時停止" aria-label="タイマーを一時停止" hidden><i data-lucide="pause"></i></button>
                 <button id="sprintReset" class="icon-only" type="button" data-action="sprint-reset" title="タイマーを終了" aria-label="タイマーを終了" hidden><i data-lucide="square"></i></button>
+                <button id="sprintFinishTask" class="ghost-btn" type="button" data-action="sprint-finish-task" hidden><i data-lucide="check"></i>タスクを完了</button>
               </div>
               <span id="sprintAnnouncement" class="visually-hidden" role="status" aria-live="polite"></span>
             </section>

@@ -153,6 +153,31 @@ test('route chooser handles empty, historical and running states and escapes tit
   assert.doesNotMatch(run("state.selectedDate='2000-01-01';renderRouteBoard(near,future);root.innerHTML"),/desk-start|route-choice|route-timer/);
 });
 
+test('first step favors the written action, escapes it and previews alternatives without changing tasks',()=>{
+  const {run}=todo();
+  run(`state.selectedDate=todayISO();const a={id:'a',title:'メール対応'},b={id:'b',title:'確認',nextAction:'<自分の一歩>'};
+    state.tasks=[a,b];routePools=[[a,b],[]];const initial=JSON.stringify(state);renderRouteBoard(b,null);
+    const html=document.getElementById("routeBoard").innerHTML;`);
+  assert.match(run('firstMove(a)'),/1通/);
+  assert.match(run('html'),/自分で決めた一歩/);
+  assert.match(run('html'),/&lt;自分の一歩&gt;/);
+  assert.match(run('html'),/data-route-pick="near"/);
+  assert.match(run('html'),/data-minutes="2"/);
+  assert.equal(run('html.indexOf("今やる1件")<html.indexOf("今日の拠点")'),true);
+  assert.equal(run('JSON.stringify(state)===initial'),true);
+});
+
+test('two-minute start survives reload and finishing the timer alone never completes work',()=>{
+  const {run}=todo();
+  run(`renderSprint=()=>{};state.selectedDate=todayISO();const t=normalizeTask({id:'n',title:'確認',quadrant:'q1',status:'未着手',focusDates:[state.selectedDate]});
+    state.tasks=[t];document.querySelector('#sprintDuration').value='2';startSprint();sprint=loadSprint();`);
+  assert.equal(run('sprint.minutes'),2);
+  run('sprint.endsAt=Date.now()-1;updateSprint()');
+  assert.equal(run('sprint.status'),"finished");
+  assert.equal(run('t.status'),"進行中");
+  assert.equal(run('gameProgress().totalXP'),0);
+});
+
 test('today goals use the displayed month, Monday week and day without creating empty records',()=>{
   const {run}=planner();
   run(`state.monthly['2026-11']={goal:'Month',top:'Priority'};state.weekly['2026-11-23']={goal:'Week'};state.daily['2026-11-29']={top:'Day',todos:[]};state.settings.apiToken='secret';`);

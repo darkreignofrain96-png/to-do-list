@@ -282,6 +282,10 @@ function handleDocumentClick(event) {
     if (task) { task.status = "保留"; saveAndRender(); }
   }
   if (action === "complete-task") setTaskDone(id, true);
+  if (action === "sprint-finish-task" && sprint?.status === "finished" && state.selectedDate === todayISO()) {
+    setTaskDone(sprint.taskId,true);
+    updateSprint();
+  }
   if (action === "reopen-task") setTaskDone(id, false);
   if (action === "open-execution") {
     $("#executionDialog").showModal();
@@ -2634,7 +2638,7 @@ function startQuest(id) {
 function loadSprint() {
   try {
     const saved = JSON.parse(localStorage.getItem(SPRINT_KEY) || "null");
-    if (!saved || typeof saved.taskId !== "string" || ![5, 15, 25].includes(saved.minutes)
+    if (!saved || typeof saved.taskId !== "string" || ![2, 5, 15, 25].includes(saved.minutes)
       || !["running", "paused", "finished"].includes(saved.status)
       || !Number.isFinite(saved.remaining) || saved.remaining < 0 || saved.remaining > saved.minutes * 60000
       || !Number.isFinite(saved.endsAt) || saved.endsAt > Date.now() + saved.minutes * 60000) return null;
@@ -2662,7 +2666,7 @@ function startSprint() {
     const task = getNextTask();
     if (!task || state.selectedDate !== todayISO()) return;
     const minutes = Number($("#sprintDuration").value);
-    if (![5, 15, 25].includes(minutes)) return;
+    if (![2, 5, 15, 25].includes(minutes)) return;
     if (!flushPendingSave()) return;
     const previous = { status: task.status, completedAt: task.completedAt };
     task.status = "進行中";
@@ -2721,6 +2725,7 @@ function renderSprint() {
   start.innerHTML = `<i data-lucide="play"></i><span>${paused ? "再開" : finished ? "もう1セット" : "集中を始める"}</span>`;
   $("#sprintPause").hidden = !running;
   $("#sprintReset").hidden = !sprint;
+  $("#sprintFinishTask").hidden = !(finished && task && task.status !== "完了" && state.selectedDate === todayISO());
   const seconds = Math.ceil(sprint ? sprintRemaining() / 1000 : Number(duration.value || 5) * 60);
   $("#sprintClock").textContent = `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
   refreshIcons();

@@ -135,6 +135,15 @@ function deskTaskRow(task, candidate = false) {
 
 let routeChoice = "";
 let routeCandidates = [];
+let routePools = [[],[]], routeDay = "", routePicks = ["",""];
+
+function firstMove(task) {
+  if(task.nextAction?.trim()) return task.nextAction.trim();
+  if(/メール|返信|受信/.test(task.title)) return "対象のメッセージを1通開き、返す要点を一行書く";
+  if(/確認|リサーチ|調査/.test(task.title)) return "確認先をひとつ開き、知りたいことを一行書く";
+  if(/資料|作成|原稿|企画/.test(task.title)) return "作業ファイルを開き、最初の見出しをひとつ書く";
+  return "最初に必要なものを手元にひとつ用意する";
+}
 const expeditionStages = [
   {name:"出発地点", icon:"compass"}, {name:"野営地", icon:"tent"},
   {name:"前哨基地", icon:"house"}, {name:"完成した拠点", icon:"castle"}
@@ -290,7 +299,8 @@ function renderRouteBoard(near = routeCandidates[0], future = routeCandidates[1]
   if (!root) return;
   const day = state.selectedDate, historical = day !== todayISO();
   const {counts,stage} = expeditionProgress(state.tasks,state.routineLog,day);
-  const selected = routeChoice || (near ? "near" : "future");
+  const pinned=uiConfig.nextTaskDate===day && uiConfig.nextTaskId;
+  const selected = routeChoice || (future && future.id===pinned ? "future" : near ? "near" : "future");
   const task = selected === "future" ? future : near;
   const active = sprint && sprint.status !== "finished";
   const meta = expeditionStages[stage];
@@ -298,8 +308,14 @@ function renderRouteBoard(near = routeCandidates[0], future = routeCandidates[1]
   const stamps = ["直近の完了","第2象限の完了","日課の完了"].map((label,i)=>`<li class="${counts[i]?"lit":""}"><i data-lucide="${counts[i]?"circle-check":"circle"}"></i>${label}<b>${counts[i]}件</b></li>`).join("");
   const grew=root.dataset?.day===day && stage>Number(root.dataset.stage);
   if(root.dataset){root.dataset.day=day;root.dataset.stage=String(stage);}
-  root.innerHTML = `<div class="route-scene"><span class="camp-plot ${grew?"camp-built":""}">${campArt(stage)}</span><div><small>${historical?"この日の":"今日の"}拠点 · ${stage}/3</small><h3>${meta.name}</h3><div class="camp-links"><button type="button" class="camp-map-link" data-action="camp-map">冒険マップへ →</button><button type="button" class="camp-map-link" data-action="camp-trade">交易所へ →</button></div></div><ol aria-label="拠点の達成条件">${stamps}</ol></div>
-    ${historical ? "" : active ? '<button type="button" class="ghost-btn" data-action="route-timer"><i data-lucide="timer"></i>集中タイマーへ</button>' : `<div class="route-choice" role="group" aria-label="次の5分の使い方">${gate("near","直近を進める","flag")}${gate("future","未来に投資","sprout")}</div><div class="route-launch"><div><small>${stage===3?"本日の拠点完成":"次の5分"} · ${selected==="future"?"第2象限":"直近のTo do"}</small><strong>${task?escapeHtml(task.title):"対象のタスクはありません"}</strong></div>${task?`<button type="button" class="primary-btn" data-action="desk-start" data-id="${escapeAttr(task.id)}"><i data-lucide="play"></i>5分始める</button>`:""}</div>`}`;
+  const scene=`<div class="route-scene"><span class="camp-plot ${grew?"camp-built":""}">${campArt(stage)}</span><div><small>${historical?"この日の":"今日の"}拠点 · ${stage}/3</small><h3>${meta.name}</h3><div class="camp-links"><button type="button" class="camp-map-link" data-action="camp-map">冒険マップへ →</button><button type="button" class="camp-map-link" data-action="camp-trade">交易所へ →</button></div></div><ol aria-label="拠点の達成条件">${stamps}</ol></div>`;
+  const pool=routePools[selected==="future"?1:0];
+  const picker=pool.length>1?`<label class="nudge-picker">別の候補<select data-route-pick="${selected}">${pool.map(t=>`<option value="${escapeAttr(t.id)}" ${t.id===task?.id?"selected":""}>${escapeHtml(t.title)}</option>`).join("")}</select></label>`:"";
+  const focusTask=active?findTask(sprint.taskId):task;
+  const cue=focusTask?`<p class="nudge-cue"><small>${focusTask.nextAction?.trim()?"自分で決めた一歩":"着手のヒント"}</small>${escapeHtml(firstMove(focusTask))}</p>`:"";
+  const launch=active?`<div class="route-launch nudge-launch"><div><small>${sprint.status==="paused"?"休憩中":"いま取り組んでいること"}</small><strong>${escapeHtml(focusTask?.title||"集中タイム")}</strong>${cue}</div><button type="button" class="ghost-btn" data-action="route-timer"><i data-lucide="timer"></i>集中タイマーへ</button></div>`:
+    `<div class="route-choice" role="group" aria-label="取り組む領域">${gate("near","直近のTo do","flag")}${gate("future","第二象限","sprout")}</div><div class="route-launch nudge-launch"><div><small>今やる1件</small><strong>${task?escapeHtml(task.title):"対象のタスクはありません"}</strong>${cue}</div>${task?`<div class="nudge-actions"><button type="button" class="primary-btn" data-action="desk-start" data-minutes="2" data-id="${escapeAttr(task.id)}"><i data-lucide="play"></i>まず2分始める</button>${picker}</div>`:""}</div>`;
+  root.innerHTML=(historical?"":launch)+scene;
   if (!historical && !active && !task) root.querySelector(".route-launch")?.insertAdjacentHTML("beforeend",
     '<button type="button" class="ghost-btn" data-action="route-add"><i data-lucide="plus"></i>タスクを書く</button>');
 }
@@ -315,7 +331,9 @@ function renderActionDesk() {
   const project = selectedGrowthProject();
   const candidates = state.tasks.filter(task => task.quadrant === "q2" && task.status !== "完了" && task.status !== "保留" && !isFocusTask(task, state.selectedDate)).sort((a,b) => Number(b.projectId === project?.id) - Number(a.projectId === project?.id) || (a.order || 0) - (b.order || 0));
   const routines = sortedRoutines();
-  routeCandidates = [near.find(t=>t.status!=="保留"), q2.find(t=>t.status!=="保留") || candidates[0]];
+  if(routeDay!==state.selectedDate){routeDay=state.selectedDate;routeChoice="";routePicks=["",""];}
+  routePools=[near.filter(t=>t.status!=="保留"),[...q2.filter(t=>t.status!=="保留"),...candidates]];
+  routeCandidates=routePools.map((pool,i)=>pool.find(t=>t.id===routePicks[i])||pool.find(t=>uiConfig.nextTaskDate===routeDay && t.id===uiConfig.nextTaskId)||pool.find(t=>t.status==="進行中" && isFocusTask(t,routeDay))||pool[0]);
   renderRouteBoard();
   const done = routines.filter(item => isRoutineDone(item.id, state.selectedDate)).length;
   const ordered = [...routines.filter(item => !isRoutineDone(item.id, state.selectedDate)), ...routines.filter(item => isRoutineDone(item.id, state.selectedDate))];
@@ -456,12 +474,20 @@ document.addEventListener("DOMContentLoaded", () => {
       uiConfig.nextTaskDate = state.selectedDate;
       saveUiConfig();
       if (!saveAndRender()) { state = previous; render(); return; }
-      document.getElementById("sprintDuration").value = "5";
+      document.getElementById("sprintDuration").value = button.dataset.minutes==="2"?"2":"5";
       startSprint();
       if(sprint?.taskId===task.id) document.getElementById("sprintClock").scrollIntoView({block:"center"});
     }
   });
   document.addEventListener("change", event => {
+    if(event.target.matches("[data-route-pick]")){
+      const i=event.target.dataset.routePick==="future"?1:0;
+      if(routePools[i].some(t=>t.id===event.target.value)){
+        routePicks[i]=event.target.value;routeChoice=i?"future":"near";
+        routeCandidates[i]=routePools[i].find(t=>t.id===routePicks[i]);
+        renderRouteBoard();refreshIcons();document.querySelector("[data-route-pick]")?.focus({preventScroll:true});
+      }
+    }
     if (event.target.id === "growthProject") { uiConfig.goalProjectId = event.target.value; saveUiConfig(); render(); }
     if (event.target.matches("[data-growth-routine]")) {
       try { saveGrowthSetting("characterRoutineIds", [...document.querySelectorAll("[data-growth-routine]:checked")].map(input => input.dataset.growthRoutine)); renderGoalCompanion(); refreshIcons(); }

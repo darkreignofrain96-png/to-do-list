@@ -2075,5 +2075,14 @@ svg {
 .road-work h3 { font-size:16px;margin:0; }.road-work small { color:#455e55;font-size:12px; }
 .road-work .road-panorama,.trade-street .road-panorama { display:block;width:100%;height:auto;aspect-ratio:292/50;max-height:84px;margin:6px auto;shape-rendering:crispEdges; }
 .road-meter { display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px; }.road-meter progress { width:82px;height:9px;accent-color:#26745b; }
+.nudge-launch { grid-template-columns:minmax(0,1fr);padding:12px 0 14px; }
+.nudge-launch strong { font-size:19px;line-height:1.45;overflow-wrap:anywhere; }
+.nudge-cue { margin:8px 0 0;padding:3px 0 3px 10px;border-left:3px solid #649b89;line-height:1.5;font-size:14px;overflow-wrap:anywhere; }
+.nudge-cue small { display:block;font-weight:600; }
+.nudge-actions { display:flex;align-items:end;gap:10px;flex-wrap:wrap; }
+.nudge-picker { display:grid;gap:3px;font-size:12px;color:#425b56;max-width:100%;min-width:0; }
+.nudge-picker select { width:100%;max-width:250px;min-width:0;min-height:44px; }
+.nudge-actions button,.route-choice button { min-height:44px; }
+@media(max-width:520px){.nudge-actions {display:grid;grid-template-columns:minmax(0,1fr);}.nudge-picker {grid-template-columns:auto minmax(0,1fr);align-items:center;gap:8px;}.nudge-picker select{max-width:100%;}}
 .camp-built { animation:camp-rise .6s ease-out; } @keyframes camp-rise { from{transform:translateY(6px) scale(.85)}to{transform:none} }
 @media(prefers-reduced-motion:reduce){.camp-built{animation:none}}
