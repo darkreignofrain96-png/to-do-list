@@ -367,11 +367,16 @@ function handleDocumentChange(event) {
   const routineToggle = event.target.closest("[data-routine-toggle]");
   if (routineToggle) {
     const before = gameProgress();
+    const day=state.selectedDate, oldLog=state.routineLog[day] && {...state.routineLog[day]}, oldTrade=state.trade;
     setRoutineDone(routineToggle.dataset.routineToggle, state.selectedDate, routineToggle.checked);
     if (!routineToggle.checked) clearProgressCelebration();
-    if (saveAndRender() && routineToggle.checked) {
-      const message = rewardMessage(before, gameProgress());
-      if (message) { showNotice(message); celebrateProgress(before, gameProgress()); }
+    if (!saveAndRender()) {
+      if(oldLog) state.routineLog[day]=oldLog; else delete state.routineLog[day];
+      state.trade=oldTrade; render(); return;
+    }
+    if (routineToggle.checked) {
+      const after=gameProgress(),message = rewardMessage(before, after);
+      if (message) { showNotice(message); celebrateProgress(before, after); }
     }
   }
 
@@ -386,14 +391,10 @@ function handleDocumentChange(event) {
   if (progress) {
     const task = findTask(progress.dataset.taskProgress);
     if (!task) return;
-    task.progress = Number(progress.value) / 100;
-    if (task.progress >= 1) {
-      task.status = "完了";
-      task.completedAt = state.selectedDate;
-    } else if (task.status === "完了") {
-      task.status = "進行中";
-      task.completedAt = "";
-    }
+    const value = Number(progress.value) / 100;
+    if (value >= 1) { setTaskDone(task.id, true); return; }
+    if (task.status === "完了") setTaskStatus(task, "進行中", state.selectedDate);
+    task.progress = value;
     saveAndRender();
   }
 }
@@ -878,6 +879,7 @@ function handleTaskDialogSubmit(event) {
   const important = quadrantInfo.important;
   const urgent = quadrantInfo.urgent;
   const existing = findTask(String(data.get("id") || ""));
+  const beforeCompletion = existing?.status !== "完了" && (data.get("status") === "完了" || Number(data.get("progress")) >= 100) ? gameProgress() : null;
   if (!String(data.get("title") || "").trim()) return;
   const startDate = String(data.get("startDate") || "");
   const dueDate = String(data.get("dueDate") || "");
@@ -924,7 +926,10 @@ function handleTaskDialogSubmit(event) {
   }
 
   closeTaskDialog();
-  saveAndRender();
+  if (saveAndRender() && beforeCompletion) {
+    const after = gameProgress(), message = rewardMessage(beforeCompletion, after);
+    if (message) { showNotice(message); celebrateProgress(beforeCompletion, after); }
+  }
 }
 
 async function handleSpreadsheetImport(event) {
@@ -2155,13 +2160,14 @@ function startTask(taskId) {
 function setTaskDone(taskId, done) {
   if (!done) clearProgressCelebration();
   const task = findTask(taskId);
-  if (!task) return;
+  if (!task || (task.status === "完了") === done) return;
   const before = gameProgress();
   const previous = { status: task.status, progress: task.progress, completedAt: task.completedAt };
+  const previousTrade = state.trade;
   setTaskStatus(task, done ? "完了" : "未着手", state.selectedDate);
-  if (!saveAndRender()) return;
-  const reward = done ? rewardMessage(before, gameProgress()) : "";
-  if (reward) celebrateProgress(before, gameProgress());
+  if (!saveAndRender()) { Object.assign(task,previous); state.trade=previousTrade; render(); return; }
+  const after = gameProgress(), reward = done ? rewardMessage(before, after) : "";
+  if (reward) celebrateProgress(before, after);
   showNotice(done ? `${reward ? `${reward} · ` : ""}完了：${task.title}` : `未完了に戻しました：${task.title}`, () => {
     const current = findTask(taskId);
     if (current) Object.assign(current, previous);
@@ -2181,6 +2187,16 @@ function setTaskStatus(task, status, date) {
 }
 
 // Derive rewards from synced records, never from clicks or a second XP ledger.
+function roadWork(records, cutoff) {
+  const names = ["宿屋", "図書館", "時計塔"];
+  let units = 0;
+  for (const r of records) {
+    if (r.date && r.date <= cutoff) units += r.type === "task" && r.quadrant === "q2" ? 2 : 1;
+  }
+  const built = Math.floor(units / 4);
+  return {units,built,step:units%4,next:names[built%3],last:built?names[(built-1)%3]:""};
+}
+
 function gameProgress(date = state.selectedDate) {
   const cutoff = todayISO();
   const completed = state.tasks.filter((task) => task.status === "完了" && (!task.completedAt || task.completedAt <= cutoff));
@@ -2215,6 +2231,7 @@ function gameProgress(date = state.selectedDate) {
     { icon: "calendar-check", title: "7日の足跡", value: byDate.size, target: 7, unit: "活動日" },
   ];
   return {
+    road: roadWork(executionRecords(cutoff), cutoff),
     totalXP, level: Math.floor(totalXP / 100) + 1, levelXP: totalXP % 100,
     dailyXP: byDate.get(date) || 0, quests, badges,
     week: dateWindow(date, 7).map((day) => ({ date: day, xp: byDate.get(day) || 0 })),
@@ -2225,7 +2242,13 @@ function rewardMessage(before, after) {
   const gain = after.totalXP - before.totalXP;
   if (gain <= 0) return "";
   const unlocked = after.badges.filter((badge, i) => badge.value >= badge.target && before.badges[i].value < badge.target);
-  return [`+${gain} XP`, after.level > before.level ? `レベル ${after.level} に到達` : "一歩、前進しました", ...unlocked.map((badge) => `実績「${badge.title}」獲得`)].join(" · ");
+  return [`+${gain} XP`, roadReward(before,after), after.level > before.level ? `レベル ${after.level} に到達` : "", ...unlocked.map((badge) => `実績「${badge.title}」獲得`)].filter(Boolean).join(" · ");
+}
+
+function roadReward(before, after) {
+  const a=before.road,b=after.road;
+  if(!a || !b || b.units<=a.units) return "";
+  return b.built>a.built ? `${b.last}が完成！ 街道に${b.built}棟` : `${b.next}の建設 +${b.units-a.units}（${b.step}/4）`;
 }
 
 function adventureStage(level) {
@@ -2257,6 +2280,8 @@ function celebrateProgress(before, after) {
     const allClear = after.quests.every((quest) => quest.done) && !before.quests.every((quest) => quest.done);
     const levelUp = after.level > before.level;
     popup.innerHTML = `<div class="reward-sparkles">${Array.from({length: 12}, (_, i) => `<span style="--i:${i}"></span>`).join("")}</div><i data-lucide="${levelUp ? "crown" : allClear ? "trophy" : "sparkles"}"></i><strong>${levelUp ? "LEVEL UP!" : allClear ? "ALL QUESTS CLEAR!" : "QUEST COMPLETE!"}</strong><b>+${after.totalXP - before.totalXP} XP</b><span>${levelUp ? `Lv. ${after.level} · 新しい一歩へ` : allClear ? "今日の冒険、達成！" : "小さな行動が、力になる"}</span>`;
+    const construction = roadReward(before,after);
+    if(construction && popup.lastElementChild) popup.lastElementChild.textContent=construction;
     popup.hidden = false;
     refreshIcons();
   }

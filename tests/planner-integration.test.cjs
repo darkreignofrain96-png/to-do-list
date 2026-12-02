@@ -36,6 +36,39 @@ function planner() {
   return s;
 }
 
+test('real completion controls build the street without trading; undo and reload rebuild the same street',()=>{
+  const {run}=todo();
+  run(`const day=todayISO();state.selectedDate=day;
+    state.tasks=[{id:"a",title:"原稿",quadrant:"q1",status:"未着手"},{id:"b",title:"計画",quadrant:"q2",status:"未着手"}];
+    let notices=[];showNotice=m=>notices.push(m);render=()=>renderCampMap(executionRecords());
+    const toggle=(selector,dataset,checked)=>handleDocumentChange({target:{closest:s=>s===selector?{dataset,checked}:null}});
+    const toggleTask=(id,done)=>toggle("[data-task-toggle]",{taskToggle:id},done);
+    const routine=done=>toggle("[data-routine-toggle]",{routineToggle:"r"},done);
+    toggleTask("a",true);toggleTask("a",true);toggleTask("b",true);`);
+  assert.equal(run('gameProgress().road.units'),3);
+  assert.match(run('notices.at(-1)'),/建設 \+2（3\/4）/);
+  run('routine(true)');
+  assert.match(run('notices.at(-1)'),/宿屋が完成/);
+  assert.match(run('document.getElementById("campMap").innerHTML'),/完成 1棟/);
+  assert.match(run('document.getElementById("roadWork").innerHTML'),/図書館を建設中/);
+  run('state=normalizeState(JSON.parse(localStorage.getItem(STORAGE_KEY)));render();');
+  assert.equal(run('gameProgress().road.built'),1);
+  run('routine(false);toggleTask("b",false);');
+  assert.equal(run('gameProgress().road.units'),1);
+  run('toggleTask("b",true);routine(true);');
+  assert.equal(run('gameProgress().road.units'),4);
+  assert.equal(run('state.trade.delivered.length'),0);
+});
+
+test('street ignores undated and future work, historical views stop on their date, trading cannot generate road work',()=>{
+  const {run}=todo();
+  run(`const records=[{date:"",type:"task"},{date:"2026-07-01",type:"routine"},{date:"2026-07-02",type:"task",quadrant:"q2"},{date:"2027-01-01",type:"task"}];
+    state.trade={level:2,buildings:["garden"],delivered:["task:a"]};`);
+  assert.equal(run('roadWork(records,"2026-07-01").units'),1);
+  assert.equal(run('roadWork(records,"2026-12-02").units'),3);
+  assert.equal(run('gameProgress().road.units'),0);
+});
+
 test('trade advances by distinct real deliveries, automates the backlog and builds persistent streets',()=>{
   const {run}=todo();
   run(`const cargo=Array.from({length:15},(_,i)=>({key:'task:'+i,date:'2026-11-01'}));

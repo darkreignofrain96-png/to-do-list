@@ -230,13 +230,41 @@ function renderTradeDepot(records) {
     <small>${["荷車で1便の積載量が2箱から6箱に","配達人は新しい木箱も自動で換金","建設した施設は冒険マップの職人街へ"][t.level]}${coins<next?` · あと${next-coins}コイン`:""}</small><output class="trade-receipt" role="status">${tradeMessage}</output>`;
 }
 
+function civicHouse(i) {
+  return [
+    '<path fill="#f2d2a0" d="M4 18h24v18H4z"/><path fill="#ad5946" d="M1 18L16 5l15 13v3H1z"/><path fill="#614e42" d="M8 24h5v6H8zm10 1h6v11h-6z"/>',
+    '<path fill="#dbc99f" d="M3 16h27v19H3z"/><path fill="#507e83" d="M0 16L16 6l17 10v3H0z"/><path fill="#617475" d="M6 22h4v9H6zm9 0h4v9h-4zm9 0h4v9h-4z"/><path fill="#998b73" d="M1 33h31v3H1z"/>',
+    '<path fill="#bd966f" d="M9 11h15v25H9z"/><path fill="#616f8a" d="M6 12L16 0l11 12z"/><circle fill="#fff5cd" cx="16" cy="18" r="5"/><path stroke="#524b44" fill="none" d="M16 14v4h3"/><path fill="#635744" d="M14 29h5v7h-5z"/>'
+  ][i%3];
+}
+
+function roadScene(p) {
+  const first=Math.max(0,p.built-5);
+  const plots=Array.from({length:6},(_,i)=>{
+    const x=7+i*48, art=civicHouse(first+i);
+    if(first+i<p.built) return `<g transform="translate(${x} 6)">${art}</g>`;
+    if(first+i===p.built) return `<g transform="translate(${x} 6)"><g opacity=".19">${art}</g><svg y="${36-p.step*9}" width="34" height="${p.step*9}" viewBox="0 ${36-p.step*9} 34 ${p.step*9||1}">${art}</svg><path stroke="#916f48" stroke-width="2" d="M1 36V20m30 16V21M0 27h32"/></g>`;
+    return `<path stroke="#a5b7a0" stroke-dasharray="3 3" d="M${x} 42h30"/>`;
+  }).join("");
+  return `<svg class="road-panorama" viewBox="0 0 292 50" aria-hidden="true"><rect width="292" height="50" fill="#e5efea"/><path fill="#cfdfc2" d="M0 31l34-13 35 10 48-14 53 18 45-15 77 17v16H0z"/><path fill="#b9cda7" d="M0 38h292v12H0z"/><path fill="#d9bc88" d="M0 44h292v5H0z"/>${plots}</svg>`;
+}
+
+function roadCaption(p) {
+  return `第${1+Math.floor(p.built/6)}街区 · 完成 ${p.built}棟`;
+}
+
 function renderCampMap(records) {
   renderTradeDepot(records);
+  const now=todayISO(), latestRoad=roadWork(records,now),hud=document.getElementById("roadWork");
+  if(hud){
+    const p=state.selectedDate<now?roadWork(records,state.selectedDate):latestRoad;
+    hud.innerHTML=`<div class="camp-map-head"><h3>達成で育つ街道</h3><small>${roadCaption(p)}</small></div>${roadScene(p)}<div class="road-meter"><strong>${p.next}を建設中</strong><progress value="${p.step}" max="4" aria-label="${p.next}の建設進捗"></progress><b>${p.step}/4</b></div><small>完了で自動建設：To do・日課 +1、第二象限 +2</small>`;
+  }
   const root=document.getElementById("campMap");
   if (!root) return;
   const days=campDays(records).reverse(),total=days.length;
   const header=`<div class="camp-map-head"><h3>冒険の街</h3><strong>累計 ${total} 拠点</strong></div>`;
-  const street=tradeStreet(state.trade?.buildings||[]);
+  const street=(latestRoad.units?`<div class="trade-street"><strong>達成で育った街道</strong><small>${roadCaption(latestRoad)}</small>${roadScene(latestRoad)}</div>`:"")+tradeStreet(state.trade?.buildings||[]);
   if(!total){root.innerHTML=header+'<p>タスクか日課を完了すると、最初の拠点が建ちます。</p>'+street;return;}
   let visible=cityRegion?days.filter(d=>d.day>=cityRegion[0]&&d.day<=cityRegion[1]):days;
   if(!visible.length){cityRegion=null;visible=days;}
