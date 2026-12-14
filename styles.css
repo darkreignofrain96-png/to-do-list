@@ -2021,6 +2021,17 @@ svg {
   .planner-action-controls > button { min-height: 44px; flex: 1; }
 }
 .route-board { display:grid;gap:12px;padding:12px 0 16px; }
+.priority-strip { min-width:0;border-top:1px solid #dbe4e7; }
+.priority-strip > div { display:flex;align-items:center;gap:10px; }
+.priority-strip h3 { margin:0;font-size:15px; }
+.priority-strip small { display:block;color:#52676c;font-size:12px;font-weight:400; }
+.priority-strip .icon-only { margin-left:auto;min-width:44px;min-height:44px; }
+.priority-strip ol { list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));margin:0;padding:0;gap:6px; }
+.priority-strip li button { width:100%;height:100%;display:flex;align-items:baseline;gap:9px;text-align:left;padding:9px 10px;background:#f5f7f9;border:1px solid transparent;border-radius:6px;font:inherit;font-size:14px;font-weight:600;line-height:1.5;color:#203640;cursor:pointer; }
+.priority-strip li button:hover { border-color:#739b92; }
+.priority-strip li [aria-pressed="true"] { background:#eaf6f1;border-color:#79ae9f; }
+.priority-strip li b { color:#126e5c; }
+.priority-strip li span { min-width:0;overflow-wrap:anywhere; }
 .route-scene { display:flex;flex-wrap:wrap;gap:12px;align-items:center;border-block:1px solid #bbd7d3;background:#f1f8f5;padding:14px; }
 .route-emblem { display:grid;place-items:center;flex:0 0 48px;height:48px;background:#d5ebe3;color:#146449;border-radius:8px; }
 .route-emblem svg { width:32px;height:32px; }

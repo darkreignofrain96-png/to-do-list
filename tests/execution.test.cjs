@@ -230,6 +230,48 @@ test('completion remains visible and survives saving, loading and undo', () => {
   assert.equal(json('state.tasks[0]').status, '\u672a\u7740\u624b');
 });
 
+test('daily priorities keep membership, sort across quadrants and respect manual edits until tomorrow', () => {
+  const {run, json} = app();
+  run(`todayISO=()=>state.selectedDate;
+    seed('normal');seed('later').startDate='2026-09-23';
+    seed('held').status='保留';seed('finished').status='完了';
+    seed('removed').focusDismissedDates=[state.selectedDate];
+    seed('later-focus','q2','2026-10-01');
+    seed('overdue').dueDate='2026-09-19';
+    seed('due','q2').dueDate=state.selectedDate;
+    seed('tomorrow','q2').dueDate='2026-09-22';
+    seed('started').status='進行中';seed('high').priority='A';
+    const before=JSON.stringify(state.tasks);saveState();`);
+  assert.equal(run('organizeToday()'),true);
+  assert.equal(run('JSON.stringify(state.tasks)===before'),true);
+  assert.deepEqual(json('priorityQueue().map(t=>t.id)'),['due','overdue','tomorrow','high','started','normal','later']);
+  assert.equal(run('getNextTask().id'),'due');
+  assert.equal(run('getFocusTasks().at(-1).id'),'held');
+  run(`moveFocusTask('tomorrow',-1);state=normalizeState(JSON.parse(localStorage.getItem(STORAGE_KEY)))`);
+  assert.equal(run('organizeToday()'),false);
+  assert.equal(run('getNextTask().id'),'tomorrow');
+  assert.equal(run('stateFromWorkbookRows(buildSheetData()).dailyReviews[state.selectedDate].priorityMode'),'manual');
+  run('refreshTodayPriorities()');
+  assert.equal(run('getNextTask().id'),'due');
+  run('undoAction()');
+  assert.equal(run('getNextTask().id'),'tomorrow');
+  run(`state.selectedDate='2026-09-22'`);
+  assert.equal(run('organizeToday()'),true);
+  assert.equal(run('getNextTask().id'),'tomorrow');
+  assert.equal(run('organizeToday()'),false);
+  assert.equal(run('stateFromWorkbookRows(buildSheetData()).dailyReviews[state.selectedDate].priorityMode'),'auto');
+});
+
+test('automatic planning skips sample data, non-current days and unverified cloud state', () => {
+  const {run}=app();
+  run(`todayISO=()=>state.selectedDate;seed('a')`);
+  assert.equal(run('organizeToday()'),false);
+  assert.equal(run("saveState();todayISO=()=>'2026-09-22';organizeToday()"),false);
+  assert.equal(run('todayISO=()=>state.selectedDate;gasConfig.autoSync=true;organizeToday()'),false);
+  assert.equal(run('gasConfig.autoSync=false;gasSyncBlocked=true;organizeToday(true)'),false);
+  assert.equal(run("gasSyncBlocked=false;state.tasks[0].status='完了';organizeToday()"),false);
+});
+
 test('priority changes stay in their quadrant and carry into the following day', () => {
   const { run, json } = app();
   run(`seed('q1-a'); seed('q1-b'); seed('q2-a', 'q2'); seed('q2-b', 'q2'); moveFocusTask('q2-b', -1); state = normalizeState(JSON.parse(localStorage.getItem(STORAGE_KEY))); state.selectedDate = '2026-09-22';`);

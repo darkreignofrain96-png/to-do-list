@@ -190,6 +190,23 @@ function browser() {
   return { run, storage };
 }
 
+test('daily plan is made after cloud load and not repeated by polling or reload', async () => {
+  const {run}=browser();
+  run(`gasConfig.autoSync=true;hasStoredState=false;
+    remote.state.tasks[0].focusDates=[todayISO()];
+    remote.state.tasks.push(normalizeTask({id:"due",title:"Due",quadrant:"q2",focusDates:[todayISO()],dueDate:todayISO()}));
+    let scheduled=0;scheduleGasAutoSave=()=>scheduled++;
+    readGasSnapshot=async()=>JSON.parse(JSON.stringify(remote));`);
+  await run('initializeAutomaticSync()');
+  assert.equal(run('scheduled'),1);
+  assert.equal(run('getNextTask().id'),'due');
+  assert.equal(run('gasBaseline.state.dailyReviews[todayISO()]'),undefined);
+  run(`remote.state=JSON.parse(localStorage.getItem(STORAGE_KEY));remote.revision='r2';`);
+  await run('gasLoad({automatic:true,silent:true})');
+  assert.equal(run('scheduled'),1);
+  assert.equal(run('gasBaseline.state.dailyReviews[todayISO()].priorityMode'),'auto');
+});
+
 test('first automatic load never replaces existing different local data', () => {
   const { run } = browser();
   run(`remote.state.tasks.push(normalizeTask({id:'dot-added',title:'Dot task',quadrant:'q2'})); applyAutomaticGasLoad(remote.state, remote.savedAt, remote);`);

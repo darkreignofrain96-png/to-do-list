@@ -124,6 +124,7 @@ function bindEvents() {
   });
   $("#selectedDate").addEventListener("change", (event) => {
     state.selectedDate = event.target.value || todayISO();
+    if (!gasConfig.autoSync) organizeToday();
     saveAndRender();
   });
 
@@ -307,8 +308,10 @@ function handleDocumentClick(event) {
 
   if (action === "today") {
     state.selectedDate = todayISO();
+    if (!gasConfig.autoSync) organizeToday();
     saveAndRender();
   }
+  if (action === "prioritize-today") refreshTodayPriorities();
 
   if (action === "export") exportSpreadsheet();
   if (action === "import") $("#spreadsheetInput").click();
@@ -1104,6 +1107,7 @@ async function gasLoad({ automatic = false, silent = false } = {}) {
     if (automatic) {
       const applied = applyAutomaticGasLoad(loaded, remoteSavedAt, result);
       gasReadConfirmed = !gasSyncBlocked;
+      if (applied && organizeToday()) saveAndRender();
       if (typeof requestPlannerToday === "function") requestPlannerToday();
       return applied;
     }
@@ -1258,7 +1262,10 @@ async function initializeAutomaticSync() {
     return;
   }
   await detectVercelGasProxyConfig();
-  if (!gasConfig.autoSync || !getGasConnectionMode()) return;
+  if (!gasConfig.autoSync || !getGasConnectionMode()) {
+    if (!gasConfig.autoSync && organizeToday()) saveAndRender();
+    return;
+  }
   await gasLoad({ automatic: true, silent: true });
 }
 
@@ -1715,17 +1722,18 @@ function renderTodayTaskPicker() {
 function renderFocusTasks() {
   const root = $("#focusTaskList");
   const tasks = getFocusTasks();
+  const nextId = priorityQueue(tasks)[0]?.id;
 
   const groups = [
     { id: "q1", label: "第1象限", text: "緊急・重要" },
     { id: "q2", label: "第2象限", text: "重要・緊急ではない" },
   ];
-  const otherTasks = getFocusTaskGroupTasks("other");
+  const otherTasks = tasks.filter(task => focusTaskGroup(task) === "other");
   if (otherTasks.length) groups.push({ id: "other", label: "その他", text: "第3・第4象限" });
 
   root.innerHTML = groups
     .map((group) => {
-      const groupTasks = getFocusTaskGroupTasks(group.id);
+      const groupTasks = tasks.filter(task => focusTaskGroup(task) === group.id);
       return `
         <section class="focus-task-group focus-task-group-${escapeAttr(group.id)}">
           <div class="focus-task-group-head">
@@ -1741,6 +1749,7 @@ function renderFocusTasks() {
                 focusIndex: index,
                 focusCount: groupTasks.length,
                 focusPriority: index + 1,
+                isNext: task.id === nextId,
                 focusGroup: group.id,
               })).join("")
               : `<div class="focus-group-empty">${group.id === "q2" ? "大切なことに使う時間" : "予定なし"}</div>`}
@@ -1908,7 +1917,7 @@ function renderTaskCard(task, isFocusContext = false, options = {}) {
   const canMoveFocusTask = isFocusContext && options.focusCount > 1;
   const removeTitle = carriedOver ? "今日以降の持ち越しから外す" : "今日から外す";
   return `
-    <article class="task-card ${isFocusContext ? "is-focus-card" : ""} ${done ? "is-done" : ""} ${isFocusContext && getNextTask()?.id === task.id ? "is-next" : ""}" draggable="true" data-task-id="${escapeAttr(task.id)}">
+    <article class="task-card ${isFocusContext ? "is-focus-card" : ""} ${done ? "is-done" : ""} ${options.isNext ? "is-next" : ""}" draggable="true" data-task-id="${escapeAttr(task.id)}">
       <div class="task-top">
         <input class="task-check" type="checkbox" data-task-toggle="${escapeAttr(task.id)}" ${done ? "checked" : ""} aria-label="${escapeAttr(task.title)}を${done ? "未完了に戻す" : "完了にする"}" />
         ${isFocusContext && options.focusPriority ? `<span class="focus-priority" aria-label="${escapeAttr(`${focusTaskGroupLabel(options.focusGroup)}内の優先順位 ${options.focusPriority}`)}">${options.focusPriority}</span>` : ""}
@@ -2097,9 +2106,9 @@ function syncDialogQuadrantFromBooleans() {
 }
 
 function getFocusTasks(date = state.selectedDate) {
-  return state.tasks
-    .filter((task) => isFocusTask(task, date))
-    .sort((a, b) => sortFocusTasks(a, b, date));
+  const tasks = state.tasks.filter(task => isFocusTask(task, date));
+  const ranks = new Map(tasks.map(task => [task.id, focusTaskOrderValue(task.id, date)]));
+  return tasks.sort((a, b) => ranks.get(a.id) - ranks.get(b.id) || sortTasks(a, b));
 }
 
 function completedTasksForDate(date = state.selectedDate) {
@@ -2130,12 +2139,66 @@ function matchesTaskSearch(task, query) {
   return [task.title, task.nextAction, project?.name].filter(Boolean).join(" ").toLocaleLowerCase().includes(query);
 }
 
+function dailyPriorityKey(task, date) {
+  const due = task.dueDate;
+  const deadline = due === date ? 0 : due && due < date ? 1 : due === addDays(date, 1) ? 2 : 3;
+  const later = task.startDate && task.startDate > date && deadline > 1;
+  return [
+    task.status === "保留" ? 2 : later ? 1 : 0,
+    deadline,
+    ["q1", "q2", "q3", "q4"].indexOf(task.quadrant),
+    ({ A: 0, B: 1, C: 2 })[task.priority] ?? 3,
+    task.status === "進行中" ? 0 : 1,
+    due || "9999-12-31",
+  ];
+}
+
+function organizeToday(force = false) {
+  const date = state.selectedDate;
+  if (!hasStoredState || date !== todayISO() || gasSyncBlocked) return false;
+  if (gasConfig.autoSync && (!gasReadConfirmed || !getGasConnectionMode())) return false;
+  if (!force && state.dailyReviews[date]?.priorityMode) return false;
+  const tasks = getFocusTasks(date);
+  if (!tasks.length) return false;
+  // Stable ties keep yesterday's manual order. Never change quadrant or membership.
+  const keys = new Map(tasks.map(task => [task, dailyPriorityKey(task, date)]));
+  tasks.sort((a, b) => {
+    const left = keys.get(a), right = keys.get(b);
+    for (let i = 0; i < left.length; i++) {
+      if (left[i] !== right[i]) return left[i] < right[i] ? -1 : 1;
+    }
+    return 0;
+  });
+  applyFocusTaskOrder(date, tasks);
+  getReview(date).priorityMode = "auto";
+  return true;
+}
+
+function refreshTodayPriorities() {
+  const date = state.selectedDate;
+  const before = getFocusTasks(date).map(task => task.id);
+  if (!organizeToday(true)) {
+    showNotice("最新のタスクを読み込んでから整理してください");
+    return;
+  }
+  if (saveAndRender()) showNotice("今日の優先順を更新しました", () => {
+    const rank = new Map(before.map((id, i) => [id, i]));
+    const tasks = getFocusTasks(date);
+    tasks.sort((a,b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity));
+    applyFocusTaskOrder(date, tasks);
+    getReview(date).priorityMode = "manual";
+  });
+}
+
+function priorityQueue(focus = getFocusTasks()) {
+  const tasks = focus.filter(task => task.status !== "保留");
+  const chosen = uiConfig.nextTaskDate === state.selectedDate && tasks.find(task => task.id === uiConfig.nextTaskId);
+  if (chosen) return [chosen, ...tasks.filter(task => task !== chosen)];
+  return tasks;
+}
+
 function getNextTask() {
-  const tasks = getFocusTasks();
-  const chosen = uiConfig.nextTaskDate === state.selectedDate && tasks.find((task) => task.id === uiConfig.nextTaskId);
-  if (chosen && chosen.status !== "保留") return chosen;
-  const ordered = ["q1", "q2", "other"].flatMap((group) => tasks.filter((task) => focusTaskGroup(task) === group && task.status !== "保留"));
-  return ordered.find((task) => task.status === "進行中") || ordered[0] || null;
+  return priorityQueue()[0] || null;
 }
 
 function chooseNextTask(taskId) {
@@ -2800,7 +2863,8 @@ function checkDateRollover() {
   if (state.selectedDate === calendarDate) {
     flushPendingSave();
     state.selectedDate = date;
-    render();
+    if (!gasConfig.autoSync && organizeToday()) saveAndRender();
+    else render();
   }
   calendarDate = date;
 }
@@ -2992,13 +3056,9 @@ function sortTasksByOrder(a, b) {
   return Number(a.order ?? 0) - Number(b.order ?? 0) || sortTasks(a, b);
 }
 
-function sortFocusTasks(a, b, date) {
-  const orderA = focusTaskOrderValue(a.id, date);
-  const orderB = focusTaskOrderValue(b.id, date);
-  return orderA - orderB || sortTasks(a, b);
-}
-
 function focusTaskOrderValue(taskId, date) {
+  const todayOrder = state.focusTaskOrders?.[date]?.[taskId];
+  if (hasOrder(todayOrder)) return Number(todayOrder);
   const orderDate = latestFocusTaskOrderDate(taskId, date);
   if (!orderDate) return Number.MAX_SAFE_INTEGER;
   const order = state.focusTaskOrders?.[orderDate]?.[taskId];
@@ -3033,6 +3093,7 @@ function applyFocusTaskGroupOrder(date, group, orderedGroupTasks) {
   let groupIndex = 0;
   const nextOrder = allTasks.map((task) => (groupTaskIds.has(task.id) ? orderedGroupTasks[groupIndex++] : task));
   applyFocusTaskOrder(date, nextOrder);
+  getReview(date).priorityMode = "manual";
 }
 
 function applyTaskOrder(orderedTasks) {
@@ -3510,13 +3571,14 @@ function buildSheetData() {
       ]),
     ],
     DailyReview: [
-      ["日付", "今日の最重要目標", "できたこと", "計画との差", "明日への改善"],
+      ["日付", "今日の最重要目標", "できたこと", "計画との差", "明日への改善", "優先順"],
       ...Object.entries(state.dailyReviews).map(([date, review]) => [
         date,
         review.mainGoal || "",
         review.reviewDone || "",
         review.reviewGap || "",
         review.reviewNext || "",
+        review.priorityMode === "auto" ? "自動" : review.priorityMode === "manual" ? "手動" : "",
       ]),
     ],
     MonthlyGoals: [
@@ -3702,6 +3764,7 @@ function stateFromWorkbookRows(workbookRows) {
       reviewDone: String(row["できたこと"] || ""),
       reviewGap: String(row["計画との差"] || ""),
       reviewNext: String(row["明日への改善"] || ""),
+      ...(row["優先順"] === "自動" ? {priorityMode:"auto"} : row["優先順"] === "手動" ? {priorityMode:"manual"} : {}),
     };
   });
 

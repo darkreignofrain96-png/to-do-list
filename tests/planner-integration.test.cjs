@@ -154,6 +154,21 @@ test('city overview connects oldest to latest and district navigation preserves 
   run('renderCampMap([])');assert.doesNotMatch(run('root.innerHTML'),/city-node/);
 });
 
+test('daily shortlist matches the next task, caps at three, escapes titles and advances after completion',()=>{
+  const {run}=todo();
+  run(`state.selectedDate=todayISO();hasStoredState=true;
+    state.tasks=['a','b','c','d','e'].map(id=>normalizeTask({id,title:'<'+id+'>',quadrant:id==='e'?'q2':'q1',
+      status:id==='a'?'保留':'未着手',dueDate:id==='e'?todayISO():'',focusDates:[todayISO()]}));
+    organizeToday();const root=document.getElementById('routeBoard');
+    renderRouteBoard(findTask('b'),findTask('e'));`);
+  const html=run('root.innerHTML');
+  assert.match(html,/今やる1件<\/small><strong>&lt;e&gt;/);
+  assert.match(html,/今日が期限 · 第2象限/);
+  assert.equal((html.match(/data-action="priority-preview"/g)||[]).length,3);
+  assert.doesNotMatch(html,/&lt;a&gt;|&lt;d&gt;|<e>/);
+  assert.equal(run("findTask('e').status='完了';getNextTask().id"),'b');
+});
+
 test('route chooser handles empty, historical and running states and escapes titles',()=>{
   const {run}=todo();
   run(`state.selectedDate=todayISO();routeChoice='future';const root=document.getElementById('routeBoard');const near={title:'Now',id:'a'},future={title:'<Later>',id:'b'};`);
