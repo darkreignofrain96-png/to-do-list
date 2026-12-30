@@ -1,6 +1,6 @@
 const { prepare, requestGas } = require('./_planner');
 module.exports = async (req, res) => {
-  if (!prepare(req, res, 'GET')) return;
+  if (!await prepare(req, res, 'GET')) return;
   try {
     const data = JSON.parse(await requestGas({ method: 'GET' }));
     if (data.protocol !== 2 || typeof data.revision !== 'string' || (data.state !== null && !data.state?.goals)) throw new Error('安全な同期に対応した手帳GASへ更新してください');

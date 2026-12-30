@@ -1,6 +1,6 @@
 const { prepare, validatePayload, requestGas } = require('./_planner');
 module.exports = async (req, res) => {
-  if (!prepare(req, res, 'POST')) return;
+  if (!await prepare(req, res, 'POST')) return;
   try {
     const payload = validatePayload(typeof req.body === 'string' ? JSON.parse(req.body) : req.body);
     const reply = await requestGas({ method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(payload) });

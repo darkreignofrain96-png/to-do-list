@@ -299,8 +299,73 @@ function renderCampMap(records) {
     <div class="city-inspect"><div><strong>${selected.day} · ${expeditionStages[selected.stage].name}</strong><small>直近 ${selected.counts[0]}件　第二象限 ${selected.counts[1]}件　日課 ${selected.counts[2]}回</small></div><button type="button" class="ghost-btn" data-action="camp-day" data-id="${selected.day}">達成記録へ</button></div>`;
 }
 
+let priorityDraft;
+function prioritySource() {
+  return JSON.stringify([state.selectedDate, getFocusTasks().map(t => [t.id,t.status,t.title]), priorityQueue()[0]?.id]);
+}
+
+function openPriorityPicker() {
+  const tasks = getFocusTasks();
+  if (!tasks.length || state.selectedDate !== todayISO()) return;
+  const ids = priorityQueue(tasks).map(t => t.id);
+  priorityDraft = {source:prioritySource(), ids:ids.slice(0,3)};
+  const options = document.getElementById("priorityOptions");
+  options.innerHTML = tasks.map(task => {
+    const title = escapeHtml(task.title);
+    const choices = [1,2,3].slice(0,tasks.length).map(rank =>
+      `<button type="button" data-action="priority-assign" data-id="${escapeAttr(task.id)}" data-rank="${rank}" aria-label="${escapeAttr(task.title)}を${rank}位にする">${rank}位</button>`
+    ).join("");
+    return `<div class="rank-option"><span>${title}<small>${escapeHtml(quadrantMeta[task.quadrant]?.label || "")}${task.status==="保留"?" · 保留（選択で解除）":""}</small></span><div>${choices}</div></div>`;
+  }).join("");
+  updateRankButtons();
+  document.getElementById("priorityDialog").showModal();
+  options.scrollTop = 0;
+}
+
+function updateRankButtons() {
+  const ids = priorityDraft.ids;
+  for (const button of document.getElementById("priorityOptions").querySelectorAll("button")) {
+    const index = Number(button.dataset.rank)-1;
+    button.setAttribute("aria-pressed", String(ids[index] === button.dataset.id));
+    button.disabled = index > ids.length || (index === ids.length && ids.includes(button.dataset.id));
+  }
+}
+
+function assignPriority(id, rank) {
+  const ids = priorityDraft.ids;
+  const index = rank-1, old = ids.indexOf(id);
+  if (!Number.isInteger(index) || index < 0 || index > 2 || index > ids.length || !getFocusTasks().some(t=>t.id===id)) return;
+  if (old !== -1) {
+    if (index === ids.length) return;
+    ids[old] = ids[index];
+  }
+  ids[index] = id;
+  updateRankButtons();
+}
+
+function commitPriorities() {
+  const dialog = document.getElementById("priorityDialog");
+  if (priorityDraft.source !== prioritySource() || state.selectedDate !== todayISO()) {
+    dialog.close();
+    showNotice("タスクが更新されました。もう一度選んでください");
+    return;
+  }
+  const {ids} = priorityDraft;
+  const tasks = getFocusTasks();
+  const top = ids.map(id => tasks.find(t=>t.id===id));
+  for (const task of top) if (task.status === "保留") task.status = "未着手";
+  applyFocusTaskOrder(state.selectedDate, [...top,...tasks.filter(t=>!ids.includes(t.id))]);
+  getReview(state.selectedDate).priorityMode = "manual";
+  uiConfig.nextTaskId = uiConfig.nextTaskDate = "";
+  saveUiConfig();
+  routeChoice = "";
+  routePicks = ["",""];
+  dialog.close();
+  saveAndRender("今日の優先順を保存しました");
+}
+
 function priorityStrip(queue, selectedId, controls) {
-  if (!queue.length) return "";
+  if (!queue.length && !getFocusTasks().length) return "";
   const mode = state.dailyReviews[state.selectedDate]?.priorityMode;
   const status = mode === "manual" ? "手動で調整済み" : mode === "auto" ? "自動整理済み" : "";
   const rows = queue.slice(0, 3).map((task, index) => {
@@ -317,6 +382,7 @@ function priorityStrip(queue, selectedId, controls) {
   });
   return `<section class="priority-strip" aria-label="今日の優先順">
     <div><h3>今日の優先順</h3><small>${status}</small>
+      <button type="button" class="ghost-btn rank-open" data-action="priority-open"><i data-lucide="list-ordered"></i>選ぶ</button>
       <button class="icon-only" type="button" data-action="prioritize-today" title="今日の優先順を再計算" aria-label="今日の優先順を再計算"><i data-lucide="refresh-cw"></i></button>
     </div><ol>${rows.join("")}</ol></section>`;
 }
@@ -490,6 +556,9 @@ document.addEventListener("DOMContentLoaded", () => {
       const map=document.getElementById("campMap");(map.querySelector('.city-node[aria-pressed="true"]')||map).focus({preventScroll:true});
     }
     if(action==="camp-day"){historyMonth=button.dataset.id.slice(0,7);historyDay=button.dataset.id;historyLimit=20;renderExecutionHistory();refreshIcons();document.getElementById("historyDayTitle").scrollIntoView({block:"center"});}
+    if(action==="priority-open") openPriorityPicker();
+    if(action==="priority-assign") assignPriority(button.dataset.id, Number(button.dataset.rank));
+    if(action==="priority-save") commitPriorities();
     if(action==="priority-preview"){
       const task = findTask(button.dataset.id);
       if (!task || !isFocusTask(task, state.selectedDate) || task.status === "保留") return;

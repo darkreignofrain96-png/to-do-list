@@ -169,6 +169,28 @@ test('daily shortlist matches the next task, caps at three, escapes titles and a
   assert.equal(run("findTask('e').status='完了';getNextTask().id"),'b');
 });
 
+test('priority picker swaps across groups, clears local pin, preserves members and workbook order',()=>{
+  const {run}=todo();
+  run(`state.selectedDate=todayISO();hasStoredState=true;
+    state.tasks=['a','b','c','d','held','done','outside'].map((id,i)=>normalizeTask({id,title:'<'+id+'>',quadrant:i===3?'q4':'q1',
+      status:id==='held'?'保留':id==='done'?'完了':'未着手',focusDates:id==='outside'?[]:[todayISO()]}));
+    applyFocusTaskOrder(state.selectedDate,state.tasks.slice(0,5));
+    uiConfig.nextTaskDate=state.selectedDate;uiConfig.nextTaskId='b';
+    const dialog=document.getElementById('priorityDialog');
+    dialog.showModal=dialog.close=showNotice=()=>{};
+    openPriorityPicker();`);
+  const html=run("document.getElementById('priorityOptions').innerHTML");
+  assert.match(html,/&lt;d&gt;/);assert.doesNotMatch(html,/outside|done|<d>/);
+  run("assignPriority('d',1);assignPriority('c',2);assignPriority('outside',3);commitPriorities()");
+  assert.equal(run("priorityQueue().map(t=>t.id).join()"),'d,c,a,b');
+  assert.equal(run("organizeToday()"),false);
+  assert.equal(run("state=stateFromWorkbookRows(buildSheetData());getFocusTasks().map(t=>t.id).join()"),'d,c,a,b,held');
+  run("openPriorityPicker();assignPriority('held',1);findTask('d').status='完了';commitPriorities()");
+  assert.equal(run("findTask('held').status"),'保留');
+  run("openPriorityPicker();assignPriority('held',1);commitPriorities()");
+  assert.equal(run("getNextTask().id"),'held');
+});
+
 test('route chooser handles empty, historical and running states and escapes titles',()=>{
   const {run}=todo();
   run(`state.selectedDate=todayISO();routeChoice='future';const root=document.getElementById('routeBoard');const near={title:'Now',id:'a'},future={title:'<Later>',id:'b'};`);
@@ -392,8 +414,46 @@ function proxy(name, upstream = 'ok', env = {}) {
   context.module={exports:{}};context.require=()=>shared;
   vm.runInContext(`(function(){${read(`api/${name}.js`)}\n})()`,context);
   const response={code:0,body:null,setHeader(){},status(code){this.code=code;return this;},json(body){this.body=body;return this;}};
-  return {call:context.module.exports,response,calls};
+  return {call:context.module.exports,response,calls,context};
 }
+const site='https://to-do-list-seven-murex-87.vercel.app';
+const siteHeaders={host:new URL(site).host,'x-planner-site':'1','sec-fetch-site':'same-origin',origin:site};
+const production={PLANNER_GAS_URL:'https://script.google.com/macros/s/planner/exec',VERCEL_ENV:'production',PLANNER_ACCESS_TOKEN:'fixture'};
+test('protected production uses site login for load and save without forwarding tokens or cookies',async()=>{
+  const s=planner();
+  s.run(`location.origin='${site}';location.protocol='https:';state.settings.apiToken='stale'`);
+  assert.deepEqual(JSON.parse(s.run("JSON.stringify(apiHeaders(false))")),{'X-Planner-Site':'1'});
+  assert.doesNotMatch(s.run("JSON.stringify(apiHeaders(true))"),/stale/);
+  for(const name of ['load','save']){
+    const p=proxy(name,'',production);
+    const body=JSON.parse(s.run('JSON.stringify({protocol:2,baseRevision:"empty",state,sheets:allSheets()})'));
+    p.context.fetch=async(url,opts)=>{
+      p.calls.push({url,opts});
+      if(opts.method==='HEAD')return {status:302,headers:{get:()=>'https://vercel.com/sso-api?test'}};
+      return {ok:true,text:async()=>JSON.stringify({protocol:2,ok:true,revision:'a'.repeat(64),state:body.state})};
+    };
+    await p.call({method:name==='load'?'GET':'POST',url:'/api/'+name,headers:{...siteHeaders,cookie:'private'},body},p.response);
+    assert.equal(p.response.code,200);
+    assert.equal(p.calls.length,2);
+    assert.equal(p.calls[0].url,site+'/api/'+name);
+    assert.equal(p.calls[0].opts.redirect,'manual');
+    assert.doesNotMatch(JSON.stringify(p.calls),/private|stale|fixture/);
+  }
+});
+test('unprotected, unverified, preview, cross-site and wrong-host requests cannot reach planner GAS',async()=>{
+  for(const [env,headers,reply] of [
+    [{},{},{status:200}], [{},{},null], [{},{},{status:302,headers:{get:()=>'https://example.com/sso-api'}}],
+    [{VERCEL_ENV:'preview'},{}], [{},{host:'other.example'}], [{},{origin:'https://other.example'}],
+    [{},{'sec-fetch-site':'cross-site'}], [{},{'x-planner-site':''}], [{PLANNER_ACCESS_TOKEN:''},{} ,{status:200}],
+  ]){
+    const p=proxy('load','',{...production,...env});
+    p.context.fetch=async(url,opts)=>{p.calls.push(opts.method);return reply};
+    await p.call({method:'GET',url:'/api/load',headers:{...siteHeaders,...headers}},p.response);
+    assert.equal(p.response.code,401);
+    assert.ok(p.calls.every(m=>m==='HEAD'));
+    if(reply===undefined)assert.equal(p.calls.length,0);
+  }
+});
 test('planner proxy never accepts a login HTML page as a successful save',async()=>{
   const s=planner();
   const body=JSON.parse(s.run('JSON.stringify({protocol:2,baseRevision:"empty",state,sheets:allSheets()})'));

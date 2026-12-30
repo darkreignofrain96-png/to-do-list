@@ -519,10 +519,10 @@ function renderAffirmation(){
 
 function renderSettings(){
   return '<div class="card connect-card"><h2>手帳の同期</h2>'+
-  '<p class="hint">To doとは別のスプレッドシートです。GASのURLは不要です。</p>'+
-  '<label>手帳専用のアクセストークン'+inp("settings.apiToken","このブラウザに保存","password")+'</label>'+
+  (useSiteLogin()?'<p class="hint">To doと同じログインで、手帳専用のシートに自動同期します。</p>':'')+
   '<details '+(state.settings.apiUrl||location.protocol==="file:"?"open":"")+'><summary>接続先：'+(state.settings.apiUrl?"個別設定":"このサイト")+'</summary>'+
   '<label>手帳の公開サイトURL'+ta("settings.apiUrl",1,"通常は空欄")+'</label>'+
+  '<label>個別接続用アクセストークン'+inp("settings.apiToken","このブラウザに保存","password")+'</label>'+
   (location.protocol==="file:"?"":'<button class="btn" data-action="same-site">このサイトの設定に戻す</button>')+'</details>'+
   '<button class="btn connect-btn" data-action="test-api">接続して同期</button></div>'+
   '<details class="card connect-card"><summary>バックアップと復元</summary>'+
@@ -539,8 +539,12 @@ function apiBase(){
   if(location.protocol==="http:" || location.protocol==="https:") return "";
   return null; // ローカルファイル(file://)でURL未設定
 }
+function useSiteLogin(){
+  return location.origin==="https://to-do-list-seven-murex-87.vercel.app" && (!apiBase() || apiBase()===location.origin);
+}
 function apiHeaders(isJson){
   const h = isJson ? {"Content-Type":"application/json"} : {};
+  if(useSiteLogin()) return {...h,"X-Planner-Site":"1"};
   const t = (state.settings.apiToken||"").trim();
   if(t) h["X-App-Token"] = t;
   return h;
@@ -554,6 +558,7 @@ function plannerUrlValid(base){
 }
 function apiErrorMsg(res){
   if(res.status===401 || res.status===403 || res.headers?.get("content-type")?.includes("text/html")){
+    if(useSiteLogin()) return "サイトのログインを確認できません。再読み込みしてVercelに再ログインしてください。端末の入力は保持しています。";
     if(res.status!==401 || !res.headers?.get("content-type")?.includes("application/json"))
       return "公開サイトの認証を確認してください。再ログイン後に再接続してください。";
     return apiHeaders(false)["X-App-Token"] ? "手帳のアクセストークンが一致しません。手帳専用の値を再入力してください。" : "このブラウザには手帳のアクセストークンが未設定です。";
@@ -630,7 +635,7 @@ content.addEventListener("click", e=>{
     "add-todo": ()=>ensureDaily(state.ui.day).todos.push(withIntegrationId({text:"",pri:"B",order:"",est:"",done:false})),
   };
   if(add[a]){ add[a](); scheduleSave(); render(); return; }
-  if(a==="same-site"){set("settings.apiUrl","");render();return;}
+  if(a==="same-site"){set("settings.apiUrl","");render();queueSync(0);return;}
   if(a==="test-api"){
     loadFromCloud(true,b);
     return;
@@ -944,7 +949,7 @@ function checkPlannerResponse(res){
 }
 function openSyncSettings(){
   set("ui.tab","settings");render();
-  content.querySelector('[data-path="settings.apiToken"]')?.focus();
+  content.querySelector(useSiteLogin()?'[data-action="test-api"]':'[data-path="settings.apiToken"]')?.focus();
 }
 document.getElementById("syncSettings").addEventListener("click",openSyncSettings);
 async function loadFromCloud(interactive,btn){

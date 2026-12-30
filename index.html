@@ -4,11 +4,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>To do List | 日課・四象限・ガント</title>
-    <link rel="stylesheet" href="styles.css?v=20261214-2" />
+    <link rel="stylesheet" href="styles.css?v=20261230-1" />
     <script defer src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-    <script defer src="execution-desk.js?v=20261214-2"></script>
-    <script defer src="app.js?v=20261214-2"></script>
+    <script defer src="execution-desk.js?v=20261230-1"></script>
+    <script defer src="app.js?v=20261230-1"></script>
     <script defer src="site-tools.js?v=20261104-2"></script>
   </head>
   <body>
@@ -436,7 +436,7 @@
       </main>
       <aside id="plannerBookPanel" class="planner-book-panel" aria-label="思考を現実化する手帳">
         <div class="planner-book-toolbar"><strong>手帳</strong><a class="ghost-btn compact" href="#todoWorkspace">To doへ</a><button class="icon-only" type="button" data-action="close-planner-book" aria-label="手帳を折りたたむ" title="手帳を折りたたむ"><i data-lucide="panel-right-close"></i></button></div>
-        <iframe id="plannerBookFrame" title="プランナーの10シート" data-src="planner.html?v=20261214-2"></iframe>
+        <iframe id="plannerBookFrame" title="プランナーの10シート" data-src="planner.html?v=20261230-1"></iframe>
       </aside>
       </div>
     </div>
@@ -455,6 +455,17 @@
       <div id="plannerImportItems"></div><p id="plannerImportStatus" role="status"></p>
       <button class="primary-btn" type="submit"><i data-lucide="check"></i><span>選択した項目を追加</span></button></form>
     </dialog>
+    <dialog id="priorityDialog" class="settings-dialog" aria-labelledby="priorityTitle">
+      <form method="dialog">
+        <div class="dialog-head"><h2 id="priorityTitle">今日の優先順</h2><span>今日扱うタスク</span></div>
+        <div id="priorityOptions"></div>
+        <div class="dialog-actions">
+          <button class="ghost-btn" type="submit">キャンセル</button>
+          <button class="primary-btn" type="button" data-action="priority-save">決定</button>
+        </div>
+      </form>
+    </dialog>
+
     <dialog id="executionDialog" class="settings-dialog execution-dialog" aria-labelledby="executionDialogTitle">
       <div class="execution-dialog-body">
         <div class="dialog-head"><h2 id="executionDialogTitle">今やる1件</h2><button class="icon-only" type="button" data-action="close-execution" title="一覧へ戻る" aria-label="一覧へ戻る"><i data-lucide="minimize-2"></i></button></div>

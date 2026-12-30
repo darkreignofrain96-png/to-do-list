@@ -1,10 +1,34 @@
 const SHEETS = ['自分100年史', 'やりたいこと100', '目標の構造化', 'プライムタイム', '中長期10年', '年間', '月間', '週間', '日間', '自己宣言文'];
 
-function prepare(req, res, method) {
+const SITE = 'https://to-do-list-seven-murex-87.vercel.app';
+
+// The Vercel edge authenticates this alias before invoking the function.
+// Never trust a browser header alone: fail closed if the same route is public.
+async function protectedSite(req, method) {
+  const h = req.headers;
+  if (process.env.VERCEL_ENV !== 'production' || h.host !== new URL(SITE).host ||
+      h['x-planner-site'] !== '1' || h['sec-fetch-site'] !== 'same-origin' ||
+      ((method === 'POST' || h.origin) && h.origin !== SITE)) return false;
+  const path = method === 'POST' ? '/api/save' : '/api/load';
+  if (req.url !== path) return false;
+  try {
+    // No cookies, user data or bypass credentials; HEAD cannot read or write the sheet.
+    const response = await fetch(SITE + path, {
+      method: 'HEAD', redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(3500),
+    });
+    if (response.status !== 302) return false;
+    const login = new URL(response.headers.get('location'));
+    return login.origin === 'https://vercel.com' && login.pathname === '/sso-api';
+  } catch { return false; }
+}
+
+async function prepare(req, res, method) {
   res.setHeader('Cache-Control', 'no-store');
   if (req.method !== method) { res.status(405).json({ error: 'Method not allowed' }); return false; }
   const token = process.env.PLANNER_ACCESS_TOKEN || process.env.ACCESS_TOKEN;
-  if (token && req.headers['x-app-token'] !== token) { res.status(401).json({ error: 'unauthorized' }); return false; }
+  if (token && req.headers['x-app-token'] === token) return true;
+  if (await protectedSite(req, method)) return true;
+  if (token || process.env.VERCEL_ENV) { res.status(401).json({ error: 'unauthorized' }); return false; }
   return true;
 }
 function gasUrl() {
