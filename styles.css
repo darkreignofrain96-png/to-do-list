@@ -2046,6 +2046,16 @@ svg {
 .priority-strip ol { grid-template-columns:minmax(0,1fr);gap:0; }
 .goal-note[open] .goal-preview { display:none; }
 .priority-strip li { border-block-start:1px solid var(--line-soft); }
+.priority-main { display:flex;align-items:center;min-width:0; }
+.priority-main .priority-row { min-width:0;user-select:none; }
+.priority-grip { width:44px;flex:none;height:48px;display:grid;place-items:center;padding:0;background:none;border:none;cursor:grab;color:#566c75;touch-action:none;user-select:none;-webkit-touch-callout:none; }
+.priority-grip svg { width:20px;height:20px;pointer-events:none; }
+.priority-grip:hover,.priority-grip:focus-visible { color:#086b5e;background:#e5f3ef;border-radius:6px; }
+.priority-grip + .priority-row { padding-left:0; }
+.priority-strip li.rank-moving { position:relative;z-index:2;opacity:.82;box-shadow:0 5px 14px #15293326;background:#eef9f6;outline:1px solid #358b79; }
+.priority-strip .rank-moving button { cursor:grabbing; }
+.priority-strip .rank-before { box-shadow:inset 0 3px #087566; }
+.priority-strip .rank-after { box-shadow:inset 0 -3px #087566; }
 .priority-strip .picked { background:#f0f8f5;border-left:3px solid #248167; }
 .priority-row { display:flex;gap:12px;align-items:baseline;text-align:left;width:100%;padding:10px 12px;background:none;border:0;cursor:pointer;color:#203640;font:inherit;font-size:15px;line-height:1.45; }
 .priority-row:hover { background:#edf5f3; }

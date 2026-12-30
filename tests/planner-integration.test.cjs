@@ -169,16 +169,18 @@ test('daily shortlist matches the next task, caps at three, escapes titles and a
   assert.equal(run("findTask('e').status='完了';getNextTask().id"),'b');
 });
 
-test('priority picker swaps across groups, clears local pin, preserves members and workbook order',()=>{
+test('priority picker swaps across groups, ignores obsolete local pins, preserves members and workbook order',()=>{
   const {run}=todo();
   run(`state.selectedDate=todayISO();hasStoredState=true;
     state.tasks=['a','b','c','d','held','done','outside'].map((id,i)=>normalizeTask({id,title:'<'+id+'>',quadrant:i===3?'q4':'q1',
       status:id==='held'?'保留':id==='done'?'完了':'未着手',focusDates:id==='outside'?[]:[todayISO()]}));
     applyFocusTaskOrder(state.selectedDate,state.tasks.slice(0,5));
-    uiConfig.nextTaskDate=state.selectedDate;uiConfig.nextTaskId='b';
+    prioritizeFocusTasks([findTask('b')]);
+    uiConfig.nextTaskDate=state.selectedDate;uiConfig.nextTaskId='c';
     const dialog=document.getElementById('priorityDialog');
     dialog.showModal=dialog.close=showNotice=()=>{};
     openPriorityPicker();`);
+  assert.equal(run("getNextTask().id"),'b');
   const html=run("document.getElementById('priorityOptions').innerHTML");
   assert.match(html,/&lt;d&gt;/);assert.doesNotMatch(html,/outside|done|<d>/);
   run("assignPriority('d',1);assignPriority('c',2);assignPriority('outside',3);commitPriorities()");
@@ -189,6 +191,40 @@ test('priority picker swaps across groups, clears local pin, preserves members a
   assert.equal(run("findTask('held').status"),'保留');
   run("openPriorityPicker();assignPriority('held',1);commitPriorities()");
   assert.equal(run("getNextTask().id"),'held');
+});
+
+test('priority grips support touch and mouse drops, ignore taps, outside drops and pointer cancellation',()=>{
+  const {context,run}=todo();
+  run(`state.selectedDate=todayISO(); hasStoredState=true;
+    state.tasks=['a','b','c','d'].map(id=>normalizeTask({id,title:id,quadrant:'q1',focusDates:[todayISO()]}));
+    applyFocusTaskOrder(state.selectedDate,state.tasks);
+    showNotice=()=>{};
+    function order(){return getFocusTasks().map(t=>t.id).join('')}`);
+  const events={};
+  context.board={addEventListener(name,fn){events[name]=fn}};
+  run('bindPriorityDrag(board)');
+  function drag(ids,from,y,type='touch',end='pointerup',x=50){
+    const parentElement={getBoundingClientRect:()=>({top:0,bottom:300,left:0,right:320})};
+    const rows=parentElement.children=[...ids].map((id,i)=>({
+      parentElement,dataset:{rankId:id},isConnected:true,querySelector:()=>true,
+      classList:{add(){},remove(){},toggle(){}},style:{removeProperty(){}},
+      getBoundingClientRect:()=>({top:100*i,bottom:100*(i+1)}),
+    }));
+    const handle={closest:()=>rows[from],setPointerCapture(){}};
+    const start={target:{closest:()=>handle},isPrimary:true,button:0,pointerId:8,pointerType:type,pageY:from*100+50};
+    events.pointerdown(start);
+    const move={...start,clientX:x,clientY:y,pageY:y};
+    events.pointermove(move);
+    events[end]({...move,type:end});
+    return run('order()');
+  }
+  assert.equal(drag('abc',0,52),'abcd');
+  assert.equal(drag('abc',0,250,'touch','pointercancel'),'abcd');
+  assert.equal(drag('abc',0,250,'touch','pointerup',355),'abcd');
+  assert.equal(run('localStorage.getItem(STORAGE_KEY)'),null);
+  assert.equal(drag('abc',0,250),'bcad');
+  assert.equal(drag('bca',2,50,'mouse'),'abcd');
+  assert.equal(run('state.dailyReviews[todayISO()].priorityMode'),'manual');
 });
 
 test('route chooser handles empty, historical and running states and escapes titles',()=>{

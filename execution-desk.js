@@ -139,6 +139,7 @@ function deskTaskRow(task, candidate = false) {
 }
 
 let routeChoice = "";
+let routeTopKey = "";
 let routeCandidates = [];
 let routePools = [[],[]], routeDay = "", routePicks = ["",""];
 
@@ -354,14 +355,91 @@ function commitPriorities() {
   const tasks = getFocusTasks();
   const top = ids.map(id => tasks.find(t=>t.id===id));
   for (const task of top) if (task.status === "保留") task.status = "未着手";
-  applyFocusTaskOrder(state.selectedDate, [...top,...tasks.filter(t=>!ids.includes(t.id))]);
-  getReview(state.selectedDate).priorityMode = "manual";
-  uiConfig.nextTaskId = uiConfig.nextTaskDate = "";
-  saveUiConfig();
+  prioritizeFocusTasks(top);
   routeChoice = "";
   routePicks = ["",""];
   dialog.close();
-  saveAndRender("今日の優先順を保存しました");
+  savePriorityOrder("今日の優先順を保存しました");
+}
+
+function movePriority(id, destination, source) {
+  if (state.selectedDate !== todayISO() || source !== prioritySource() || (sprint && sprint.status !== "finished")) return false;
+  const top = priorityQueue().slice(0,3);
+  const from = top.findIndex(task=>task.id===id);
+  if (from < 0 || !Number.isInteger(destination) || destination < 0 || destination >= top.length || destination === from) return false;
+  const [task] = top.splice(from,1);
+  top.splice(destination,0,task);
+  prioritizeFocusTasks(top);
+  return savePriorityOrder("今日の優先順を変更しました");
+}
+
+function bindPriorityDrag(board) {
+  let drag = null;
+  let suppressClick = false;
+  const handles = ".priority-grip";
+  function finish(event) {
+    if (!drag || (event.pointerId != null && drag.pointerId !== event.pointerId)) return;
+    const {row,rows,active,id,source,target} = drag;
+    drag = null;
+    row.classList.remove("rank-moving");
+    row.style.removeProperty("transform");
+    for (const item of rows) item.classList.remove("rank-before","rank-after");
+    if (active && event.type==="pointerup" && row.isConnected) {
+      suppressClick = true;
+      movePriority(id,target,source);
+    }
+  }
+  board.addEventListener("click", event => {
+    if (suppressClick && event.detail) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    suppressClick = false;
+  }, true);
+  board.addEventListener("pointerdown", event => {
+    suppressClick = false;
+    if (drag && !drag.row.isConnected) drag = null;
+    if (drag || event.button!==0 || !event.isPrimary) return;
+    const handle = event.target.closest(event.pointerType==="mouse" ? ".priority-grip,.priority-row" : handles);
+    const row = handle?.closest("[data-rank-id]");
+    if (!row || !row.querySelector(handles)) return;
+    const rows = Array.from(row.parentElement.children);
+    drag = {pointerId:event.pointerId,source:prioritySource(),id:row.dataset.rankId,row,rows,
+      from:rows.indexOf(row),start:event.pageY,active:false,target:-1};
+    handle.setPointerCapture(event.pointerId);
+  });
+  board.addEventListener("pointermove", event => {
+    if (!drag || drag.pointerId!==event.pointerId) return;
+    const offset = event.pageY-drag.start;
+    if (!drag.active && Math.abs(offset)<5) return;
+    drag.active = true;
+    drag.row.classList.add("rank-moving");
+    drag.row.style.transform = `translateY(${offset}px)`;
+    const bounds = drag.row.parentElement.getBoundingClientRect();
+    drag.target = -1;
+    if (event.clientX>=bounds.left && event.clientX<=bounds.right && event.clientY>=bounds.top && event.clientY<=bounds.bottom) {
+      // Use the stationary siblings as drop targets; the lifted row follows the pointer.
+      drag.target = drag.rows.findIndex((item,i)=>{
+        if (i===drag.from) return false;
+        const rect=item.getBoundingClientRect();
+        return event.clientY>=rect.top && event.clientY<rect.bottom;
+      });
+    }
+    drag.rows.forEach((item,i)=>{
+      item.classList.toggle("rank-before",i===drag.target && i<drag.from);
+      item.classList.toggle("rank-after",i===drag.target && i>drag.from);
+    });
+  });
+  for (const name of ["pointerup","pointercancel","lostpointercapture"]) board.addEventListener(name,finish);
+  window.addEventListener("blur",finish);
+  board.addEventListener("keydown", event => {
+    const handle = event.target.closest(handles);
+    if (!handle || !["ArrowUp","ArrowDown"].includes(event.key)) return;
+    event.preventDefault();
+    const row = handle.closest("[data-rank-id]");
+    const index = Array.from(row.parentElement.children).indexOf(row)+(event.key==="ArrowUp"?-1:1);
+    if (movePriority(row.dataset.rankId,index,prioritySource())) board.querySelectorAll(handles)[index]?.focus({preventScroll:true});
+  });
 }
 
 function priorityStrip(queue, selectedId, controls) {
@@ -376,8 +454,11 @@ function priorityStrip(queue, selectedId, controls) {
       task.status === "進行中" && "進行中",
     ].filter(Boolean).join(" · ");
     const current = selectedId === task.id;
-    return `<li class="${current?"picked":""}">
+    const grip = queue.length>1 ? `<button type="button" class="priority-grip" title="ドラッグまたは上下キーで並べ替え" aria-label="${escapeAttr(task.title)}の順位を変更" aria-keyshortcuts="ArrowUp ArrowDown" data-action="priority-open"><i data-lucide="grip-vertical"></i></button>` : "";
+    return `<li class="${current?"picked":""}" data-rank-id="${escapeAttr(task.id)}">
+      <div class="priority-main">${grip}
       <button type="button" class="priority-row" data-action="priority-preview" data-id="${escapeAttr(task.id)}" aria-pressed="${current}"><b>${index+1}</b><span>${current?"<small>今やる1件</small>":""}<strong>${escapeHtml(task.title)}</strong><small>${escapeHtml(reason)}</small></span></button>
+      </div>
       ${current?controls:""}</li>`;
   });
   return `<section class="priority-strip" aria-label="今日の優先順">
@@ -431,14 +512,17 @@ function renderActionDesk() {
   const project = selectedGrowthProject();
   const candidates = state.tasks.filter(task => task.quadrant === "q2" && task.status !== "完了" && task.status !== "保留" && !isFocusTask(task, state.selectedDate)).sort((a,b) => Number(b.projectId === project?.id) - Number(a.projectId === project?.id) || (a.order || 0) - (b.order || 0));
   const routines = sortedRoutines();
-  if(routeDay!==state.selectedDate){routeDay=state.selectedDate;routeChoice="";routePicks=["",""];}
+  const topKey = JSON.stringify(priorityQueue().slice(0,3).map(t=>t.id));
+  if(routeDay!==state.selectedDate || routeTopKey!==topKey){
+    routeDay=state.selectedDate;routeTopKey=topKey;routeChoice="";routePicks=["",""];
+  }
   routePools=[near.filter(t=>t.status!=="保留"),[...q2.filter(t=>t.status!=="保留"),...candidates]];
   const laneIndex = routeChoice === "future" ? 1 : 0;
   if (routePicks[laneIndex] && !routePools[laneIndex].some(t => t.id === routePicks[laneIndex])) {
     routePicks[laneIndex] = "";
     routeChoice = "";
   }
-  routeCandidates=routePools.map((pool,i)=>pool.find(t=>t.id===routePicks[i])||pool.find(t=>uiConfig.nextTaskDate===routeDay && t.id===uiConfig.nextTaskId)||pool[0]);
+  routeCandidates=routePools.map((pool,i)=>pool.find(t=>t.id===routePicks[i])||pool[0]);
   renderRouteBoard();
   const done = routines.filter(item => isRoutineDone(item.id, state.selectedDate)).length;
   const ordered = [...routines.filter(item => !isRoutineDone(item.id, state.selectedDate)), ...routines.filter(item => isRoutineDone(item.id, state.selectedDate))];
@@ -512,6 +596,7 @@ function showPlannerPanel(open, scroll = false) {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
+  bindPriorityDrag(document.getElementById("routeBoard"));
   let panelOpen = false;
   try { const pref=localStorage.getItem("planner-panel-open"); if(pref!==null) panelOpen=pref==="true"; } catch { /* Keep viewport default. */ }
   showPlannerPanel(panelOpen && !window.matchMedia("(max-width: 1100px)").matches);
@@ -604,10 +689,8 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!task || task.status === "完了" || task.status === "保留") return;
       const previous = JSON.parse(JSON.stringify(state));
       setTaskFocus(task, state.selectedDate, true);
-      uiConfig.nextTaskId = task.id;
-      uiConfig.nextTaskDate = state.selectedDate;
-      saveUiConfig();
-      if (!saveAndRender()) { state = previous; render(); return; }
+      prioritizeFocusTasks([task]);
+      if (!savePriorityOrder()) { state = previous; render(); return; }
       document.getElementById("sprintDuration").value = button.dataset.minutes==="2"?"2":"5";
       startSprint();
       if(sprint?.taskId===task.id) {

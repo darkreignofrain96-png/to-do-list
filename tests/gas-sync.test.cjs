@@ -187,8 +187,46 @@ function browser() {
     saveState();
     function response(revision, input = state) { return {ok:true, syncProtocol:2, atomicWrites:true, spreadsheetId:'target-sheet', revision, savedAt:'2026-11-04T01:00:00.000Z', state:JSON.parse(JSON.stringify(input))}; }
     const remote = response('r1');`);
-  return { run, storage };
+  return { run, storage, context };
 }
+
+test('manual top three sync between two browsers in both directions, overriding stale local pins', async () => {
+  const pc=browser(), phone=browser(), day=pc.run('todayISO()');
+  const initial=fixture(5);
+  initial.state.dailyReviews[day]={priorityMode:'auto'};
+  initial.state.focusTaskOrders[day]={t0:0,t1:1,t2:2,t3:3,t4:4};
+  initial.state.tasks.forEach((t,i)=>{ t.focusDates=[day];t.quadrant=i===2?'q2':'q1'; });
+  const sheet=server(initial);
+  for (const device of [pc,phone]) {
+    device.context.sheet=sheet;
+    device.run('document.addEventListener=()=>{};location=window.location;');
+    device.run(readFileSync(join(__dirname,'..','execution-desk.js'),'utf8'));
+    device.run(`hasStoredState=false;gasConfig.autoSync=true;
+      uiConfig.nextTaskDate=todayISO();uiConfig.nextTaskId='${device===pc?'t4':'t3'}';
+      readGasSnapshot=async()=>({ok:true,...sheet.load()});
+      fetch=async(url,options)=>{sheet.save(JSON.parse(options.body));};
+      document.getElementById=id=>document.querySelector('#'+id);
+      function order(){return priorityQueue().map(t=>t.id).join()}`);
+    await device.run('initializeAutomaticSync()');
+    assert.equal(device.run('order()'),'t0,t1,t2,t3,t4');
+  }
+  for(const [sender,receiver,id,to,expected] of [
+    [pc,phone,'t2',0,'t2,t0,t1,t3,t4'],
+    [phone,pc,'t2',2,'t0,t1,t2,t3,t4'],
+  ]){
+    receiver.run('const staleDrag=prioritySource()');
+    assert.equal(sender.run(`movePriority('${id}',${to},prioritySource())`),true);
+    assert.equal(await sender.run('gasSaveInFlight'),true);
+    assert.equal(await receiver.run('gasLoad({automatic:true,silent:true})'),true);
+    assert.equal(receiver.run('order()'),expected);
+    assert.equal(receiver.run('organizeToday()'),false);
+    assert.equal(receiver.run('movePriority("t1",0,staleDrag)'),false);
+    assert.equal(receiver.run('findTask("t2").quadrant'),'q2');
+    assert.equal(receiver.run('gasSyncBlocked'),false);
+    assert.equal(receiver.run('JSON.parse(localStorage.getItem(STORAGE_KEY)).focusTaskOrders[todayISO()].t2'),to);
+  }
+  assert.equal(sheet.writes(),2);
+});
 
 test('daily plan is made after cloud load and not repeated by polling or reload', async () => {
   const {run}=browser();

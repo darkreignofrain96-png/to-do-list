@@ -202,6 +202,9 @@ function bindEvents() {
     else { checkDateRollover(); refreshGasIfIdle(); }
   });
   window.addEventListener("online", refreshGasIfIdle);
+  window.addEventListener("focus", () => {
+    if (!document.querySelector("dialog[open]") && !document.activeElement?.matches("input,textarea,select,iframe")) refreshGasIfIdle();
+  });
   document.addEventListener("change", handleDocumentChange);
   document.addEventListener("dragstart", handleDragStart);
   document.addEventListener("dragend", handleDragEnd);
@@ -1450,7 +1453,7 @@ function loadUiConfig() {
     const raw = localStorage.getItem(UI_CONFIG_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      return { settingsOpen: Boolean(parsed.settingsOpen), hideQuests: Boolean(parsed.hideQuests), nextTaskId: String(parsed.nextTaskId || ""), nextTaskDate: String(parsed.nextTaskDate || ""), plannerProjectId: String(parsed.plannerProjectId || ""), goalProjectId: String(parsed.goalProjectId || "") };
+      return { settingsOpen: Boolean(parsed.settingsOpen), hideQuests: Boolean(parsed.hideQuests), plannerProjectId: String(parsed.plannerProjectId || ""), goalProjectId: String(parsed.goalProjectId || "") };
     }
   } catch {
     localStorage.removeItem(UI_CONFIG_KEY);
@@ -2229,10 +2232,24 @@ function refreshTodayPriorities() {
 }
 
 function priorityQueue(focus = getFocusTasks()) {
-  const tasks = focus.filter(task => task.status !== "保留");
-  const chosen = uiConfig.nextTaskDate === state.selectedDate && tasks.find(task => task.id === uiConfig.nextTaskId);
-  if (chosen) return [chosen, ...tasks.filter(task => task !== chosen)];
-  return tasks;
+  return focus.filter(task => task.status !== "保留");
+}
+
+// The daily focus order is shared with the sheet. A device-local pin must never override it.
+function prioritizeFocusTasks(top) {
+  const chosen = new Set(top.map(task => task.id));
+  const rest = getFocusTasks().filter(task => !chosen.has(task.id));
+  applyFocusTaskOrder(state.selectedDate, [...top, ...rest]);
+  getReview(state.selectedDate).priorityMode = "manual";
+}
+
+function savePriorityOrder(message) {
+  const saved = saveAndRender(message);
+  if (saved && gasConfig.autoSync && gasReadConfirmed && !gasSyncBlocked && !gasLoadInFlight && getGasConnectionMode()) {
+    clearTimeout(gasSaveTimer);
+    gasSave({silent:true});
+  }
+  return saved;
 }
 
 function getNextTask() {
@@ -2242,11 +2259,9 @@ function getNextTask() {
 function chooseNextTask(taskId) {
   const task = findTask(taskId);
   if (!task || !isFocusTask(task, state.selectedDate)) return;
-  uiConfig.nextTaskId = taskId;
-  uiConfig.nextTaskDate = state.selectedDate;
-  saveUiConfig();
-  if (task.status === "保留") { task.status = "未着手"; saveState(); }
-  render();
+  if (task.status === "保留") task.status = "未着手";
+  prioritizeFocusTasks([task]);
+  savePriorityOrder();
   $("#focusTools").open = true;
   $("#executionPanel").scrollIntoView({ block: "start", behavior: "smooth" });
   $("#executionPanel [data-action='start-task'], #executionPanel [data-action='complete-task']")?.focus({ preventScroll: true });
@@ -2257,10 +2272,8 @@ function startTask(taskId) {
   if (!task || !isFocusTask(task, state.selectedDate)) return;
   task.status = "進行中";
   task.completedAt = "";
-  uiConfig.nextTaskId = taskId;
-  uiConfig.nextTaskDate = state.selectedDate;
-  saveUiConfig();
-  saveAndRender("着手しました");
+  prioritizeFocusTasks([task]);
+  savePriorityOrder("着手しました");
 }
 
 function setTaskDone(taskId, done) {
