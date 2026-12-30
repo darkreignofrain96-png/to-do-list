@@ -4,11 +4,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>To do List | 日課・四象限・ガント</title>
-    <link rel="stylesheet" href="styles.css?v=20261214-1" />
+    <link rel="stylesheet" href="styles.css?v=20261214-2" />
     <script defer src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-    <script defer src="execution-desk.js?v=20261214-1"></script>
-    <script defer src="app.js?v=20261214-1"></script>
+    <script defer src="execution-desk.js?v=20261214-2"></script>
+    <script defer src="app.js?v=20261214-2"></script>
     <script defer src="site-tools.js?v=20261104-2"></script>
   </head>
   <body>
@@ -50,10 +50,14 @@
             <span>連携</span>
           </button>
           <div id="settingsActions" class="settings-actions is-collapsed">
-            <button class="icon-btn" type="button" data-action="gas-settings" title="GAS連携設定">
+            <button class="icon-btn" type="button" data-action="gas-settings" title="To doの同期設定">
               <i data-lucide="settings"></i>
-              <span>GAS設定</span>
+              <span>To doの同期</span>
             </button>
+            <button class="icon-btn" type="button" data-action="planner-settings">
+              <i data-lucide="book-open"></i><span>手帳の同期</span>
+            </button>
+            <details class="sync-more"><summary>To doの手動保存・読込</summary>
             <button class="icon-btn" type="button" data-action="gas-load" title="GASから読み込み">
               <i data-lucide="cloud-download"></i>
               <span>GAS読込</span>
@@ -70,6 +74,7 @@
               <i data-lucide="download-cloud"></i>
               <span>表に保存</span>
             </button>
+            </details>
           </div>
         </div>
       </header>
@@ -101,7 +106,7 @@
             <section class="focus-band">
               <div class="section-heading">
                 <div>
-                  <h2 id="todayTitle">今日の実行</h2>
+                  <h2 id="todayTitle">今日</h2>
                 </div>
                 <div class="today-heading-meta">
                   <span id="todayDateLabel" class="today-date"></span>
@@ -110,8 +115,7 @@
               </div>
 
               <section id="routeBoard" class="route-board" aria-label="今日の作戦"></section>
-              <section id="goalCompanion" class="goal-companion goal-ledger" aria-label="目的別の進み具合"></section>
-              <details class="goal-note" open><summary>今月と今日の目標</summary><div class="today-goal-grid">
+              <details class="goal-note simple-fold"><summary>今月と今日の目標<span class="goal-preview" id="goalPreview"></span></summary><div class="today-goal-grid">
                 <label class="field monthly-goal-field">
                   <span>今月の目標 <strong id="monthlyGoalMonth"></strong></span>
                   <textarea id="monthlyGoal" rows="1" placeholder="今月、達成したいこと"></textarea>
@@ -120,11 +124,14 @@
                   <span>今日の最重要目標</span>
                   <input id="mainGoal" type="text" placeholder="今日もっとも前進させること" />
                 </label>
-              </div></details>
+              </div>
+              <section id="goalCompanion" class="goal-companion goal-ledger" aria-label="目的別の進み具合"></section>
               <details id="plannerTodayGoals" class="planner-today-goals" hidden><summary>目的別の目標</summary><div id="plannerTodayGoalList"></div></details>
+              </details>
             </section>
 
             <section id="actionDesk" class="action-desk" aria-label="今日の実行ボード"></section>
+            <details id="focusTools" class="simple-fold"><summary>集中タイマー・次の一歩</summary>
             <section id="executionPanel" class="execution-panel" aria-label="今やる1件"></section>
             <section class="sprint-band" aria-label="集中タイマー">
               <div class="sprint-label"><i data-lucide="timer"></i><div><strong id="sprintLabel">小さく始める</strong><span id="sprintTask">今やる1件に集中</span></div></div>
@@ -139,11 +146,12 @@
               <span id="sprintAnnouncement" class="visually-hidden" role="status" aria-live="polite"></span>
             </section>
 
-            <section id="plannerToday" class="planner-today" aria-label="手帳の目標と行動"></section>
-            <section class="progress-hub" aria-labelledby="progressTitle">
-              <div class="progress-heading">
-                <div><h2 id="progressTitle">達成記録</h2></div>
-              </div>
+            </details>
+            <details class="simple-fold planner-fold"><summary>手帳の目標と行動</summary>
+              <section id="plannerToday" class="planner-today" aria-label="手帳の目標と行動"></section>
+            </details>
+            <details class="progress-hub simple-fold">
+              <summary id="progressTitle">達成記録</summary>
               <details class="legacy-records"><summary>以前の冒険記録</summary>
               <label class="progress-toggle"><input id="gameDetailsToggle" type="checkbox" checked />マップ・クエスト</label>
               <div id="growthSummary" class="growth-summary"></div>
@@ -170,8 +178,9 @@
                   <div class="history-footer"><div class="entry-modes" role="group" aria-label="実行ログの表示期間"><button type="button" data-action="history-month-log">月の一覧</button><button id="historyUndated" type="button" data-action="history-undated"></button></div></div>
                   <details class="history-project-details"><summary>目的別の達成</summary><div id="historyProjects"></div></details>
                 </section>
-            </section>
+            </details>
 
+            <details id="todayLists" class="simple-fold"><summary>タスク・日課の一覧と編集</summary>
             <section class="metrics-row" aria-label="今日の状態">
               <div class="metric">
                 <span>今日の残り</span>
@@ -269,6 +278,7 @@
               </div>
             </section>
 
+            </details>
             <details class="tool-panel daily-review-panel disclosure">
               <summary><i data-lucide="notebook-pen"></i><span>今日の振り返り</span></summary>
               <div class="daily-review-grid">
@@ -426,7 +436,7 @@
       </main>
       <aside id="plannerBookPanel" class="planner-book-panel" aria-label="思考を現実化する手帳">
         <div class="planner-book-toolbar"><strong>手帳</strong><a class="ghost-btn compact" href="#todoWorkspace">To doへ</a><button class="icon-only" type="button" data-action="close-planner-book" aria-label="手帳を折りたたむ" title="手帳を折りたたむ"><i data-lucide="panel-right-close"></i></button></div>
-        <iframe id="plannerBookFrame" title="プランナーの10シート" data-src="planner.html?v=20261129-5"></iframe>
+        <iframe id="plannerBookFrame" title="プランナーの10シート" data-src="planner.html?v=20261214-2"></iframe>
       </aside>
       </div>
     </div>
@@ -622,16 +632,22 @@
       <form id="gasForm" method="dialog">
         <div class="dialog-head">
           <div>
-            <p class="eyebrow">Google Apps Script</p>
-            <h2>GAS連携設定</h2>
+            <h2>To doの同期</h2>
           </div>
           <button class="icon-only" type="button" data-action="close-gas-dialog" title="閉じる">
             <i data-lucide="x"></i>
           </button>
         </div>
 
+        <label class="field stretch"><span>接続方法</span>
+          <select name="connection">
+            <option value="vercel">サイトの設定を使う（推奨）</option>
+            <option value="direct">GASに直接接続</option>
+          </select>
+        </label>
+        <fieldset id="gasManual" hidden disabled>
         <label class="field stretch">
-          <span>WebアプリURL</span>
+          <span>To do用のWebアプリURL</span>
           <input name="url" type="url" placeholder="https://script.google.com/macros/s/.../exec" />
         </label>
 
@@ -639,15 +655,15 @@
           <span>保存先スプレッドシートID</span>
           <input name="spreadsheetId" type="text" autocomplete="off" />
         </label>
+        </fieldset>
 
         <label class="toggle settings-toggle">
           <input name="autoSync" type="checkbox" />
-          <span>変更時に自動でGASへ保存</span>
+          <span>スプレッドシートと自動同期</span>
         </label>
 
-        <div class="settings-note">
-          Vercelでは環境変数 GAS_WEB_APP_URL と GAS_SPREADSHEET_ID を使用します。ローカル利用ではWebアプリURLと保存先IDが必要です。
-        </div>
+        <div id="gasFeedback" class="settings-note" role="status"></div>
+        <button class="ghost-btn" type="button" data-action="planner-settings"><i data-lucide="book-open"></i>手帳の同期設定へ</button>
 
         <div class="dialog-actions">
           <button class="ghost-btn" type="button" data-action="gas-test">

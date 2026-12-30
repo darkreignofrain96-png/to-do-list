@@ -48,7 +48,7 @@ function renderPlannerToday() {
     return task && typeof task.plannerDone !== "boolean" && (task.status === "完了") !== row.done;
   });
   const open = root.querySelector("details")?.open;
-  root.innerHTML = `<div class="section-heading"><h2>手帳の目標と行動</h2></div><div class="planner-goals-today">${goal("monthly","月間目標",plannerToday.month,goals.monthly,goals.monthlyTop)}${goal("weekly","週間目標",`${plannerToday.week} の週`,goals.weekly,goals.weeklyTop)}${goal("daily","日間目標",plannerToday.day,goals.daily)}</div>
+  root.innerHTML = `<div class="planner-goals-today">${goal("monthly","月間目標",plannerToday.month,goals.monthly,goals.monthlyTop)}${goal("weekly","週間目標",`${plannerToday.week} の週`,goals.weekly,goals.weeklyTop)}${goal("daily","日間目標",plannerToday.day,goals.daily)}</div>
     ${conflicts.map(row => `<div class="planner-link-conflict"><span>${escapeHtml(findTask(`book-task-${row.id}`).title)}：完了状態が異なります</span><button class="ghost-btn" data-action="planner-resolve" data-id="${escapeAttr(row.id)}" data-source="planner">手帳に合わせる</button><button class="ghost-btn" data-action="planner-resolve" data-id="${escapeAttr(row.id)}" data-source="todo">To doに合わせる</button></div>`).join("")}
     <details ${open ? "open" : ""}><summary>手帳で決めた行動 <span>${actions.filter(row=>!row.done).length}件未完了</span></summary><div class="planner-today-actions">${actions.map(row => {
       const task = findTask(`book-task-${row.id}`);
@@ -299,7 +299,7 @@ function renderCampMap(records) {
     <div class="city-inspect"><div><strong>${selected.day} · ${expeditionStages[selected.stage].name}</strong><small>直近 ${selected.counts[0]}件　第二象限 ${selected.counts[1]}件　日課 ${selected.counts[2]}回</small></div><button type="button" class="ghost-btn" data-action="camp-day" data-id="${selected.day}">達成記録へ</button></div>`;
 }
 
-function priorityStrip(queue, selectedId) {
+function priorityStrip(queue, selectedId, controls) {
   if (!queue.length) return "";
   const mode = state.dailyReviews[state.selectedDate]?.priorityMode;
   const status = mode === "manual" ? "手動で調整済み" : mode === "auto" ? "自動整理済み" : "";
@@ -310,7 +310,10 @@ function priorityStrip(queue, selectedId) {
       "優先度" + task.priority,
       task.status === "進行中" && "進行中",
     ].filter(Boolean).join(" · ");
-    return `<li><button type="button" data-action="priority-preview" data-id="${escapeAttr(task.id)}" aria-pressed="${selectedId === task.id}"><b>${index+1}</b><span>${escapeHtml(task.title)}<small>${escapeHtml(reason)}</small></span></button></li>`;
+    const current = selectedId === task.id;
+    return `<li class="${current?"picked":""}">
+      <button type="button" class="priority-row" data-action="priority-preview" data-id="${escapeAttr(task.id)}" aria-pressed="${current}"><b>${index+1}</b><span>${current?"<small>今やる1件</small>":""}<strong>${escapeHtml(task.title)}</strong><small>${escapeHtml(reason)}</small></span></button>
+      ${current?controls:""}</li>`;
   });
   return `<section class="priority-strip" aria-label="今日の優先順">
     <div><h3>今日の優先順</h3><small>${status}</small>
@@ -332,12 +335,23 @@ function renderRouteBoard(near = routeCandidates[0], future = routeCandidates[1]
   const picker=pool.length>1?`<label class="nudge-picker">別の候補<select data-route-pick="${selected}">${pool.map(t=>`<option value="${escapeAttr(t.id)}" ${t.id===task?.id?"selected":""}>${escapeHtml(t.title)}</option>`).join("")}</select></label>`:"";
   const focusTask=active?findTask(sprint.taskId):task;
   const goal=focusTask?.projectId && state.projects.find(p=>p.id===focusTask.projectId);
-  const cue=focusTask?`${goal?`<small class="linked-purpose">目的：${escapeHtml(goal.name)}</small>`:""}<p class="nudge-cue"><small>${focusTask.nextAction?.trim()?"自分で決めた一歩":"着手のヒント"}</small>${escapeHtml(firstMove(focusTask))}</p>`:"";
-  const launch=active?`<div class="route-launch nudge-launch"><div><small>${sprint.status==="paused"?"休憩中":"いま取り組んでいること"}</small><strong>${escapeHtml(focusTask?.title||"集中タイム")}</strong>${cue}</div><button type="button" class="ghost-btn" data-action="route-timer"><i data-lucide="timer"></i>集中タイマーへ</button></div>`:
-    `<div class="route-choice" role="group" aria-label="取り組む領域">${gate("near","直近のTo do","flag")}${gate("future","第二象限","sprout")}</div><div class="route-launch nudge-launch"><div><small>今やる1件</small><strong>${task?escapeHtml(task.title):"対象のタスクはありません"}</strong>${cue}</div>${task?`<div class="nudge-actions"><button type="button" class="primary-btn" data-action="desk-start" data-minutes="2" data-id="${escapeAttr(task.id)}"><i data-lucide="play"></i>まず2分始める</button>${picker}</div>`:""}</div>`;
-  root.innerHTML=historical?"":launch + (active ? "" : priorityStrip(queue, task?.id));
-  if (!historical && !active && !task) root.querySelector(".route-launch")?.insertAdjacentHTML("beforeend",
-    '<button type="button" class="ghost-btn" data-action="route-add"><i data-lucide="plus"></i>タスクを書く</button>');
+  if (historical) {root.innerHTML="";return;}
+  const heading = `<strong>${escapeHtml(focusTask?.title || "対象のタスクはありません")}</strong>`;
+  if(active){
+    root.innerHTML=`<div class="route-launch"><div><small>${sprint.status==="paused"?"休憩中":"集中中"}</small>${heading}</div><button type="button" class="ghost-btn" data-action="route-timer"><i data-lucide="timer"></i>タイマーへ</button></div>`;
+    return;
+  }
+  const cue = task?.nextAction?.trim()
+    ? `<p class="nudge-cue"><small>自分で決めた一歩</small>${escapeHtml(firstMove(task))}</p>` : "";
+  const controls = task ? `<div class="priority-tools">${goal?`<small>${escapeHtml(goal.name)}</small>`:""}${cue}
+    <div class="nudge-actions">
+      <button type="button" class="primary-btn" data-action="desk-start" data-minutes="2" data-id="${escapeAttr(task.id)}"><i data-lucide="play"></i>まず2分始める</button>
+      ${isFocusTask(task, day)?`<button type="button" class="ghost-btn" data-action="complete-task" data-id="${escapeAttr(task.id)}"><i data-lucide="check"></i>完了</button>`:""}
+    </div></div>` : '<button type="button" class="ghost-btn" data-action="route-add"><i data-lucide="plus"></i>タスクを書く</button>';
+  const other = queue.slice(0,3).some(t=>t.id===task?.id) ? "" : `<div class="route-launch">${heading}${controls}</div>`;
+  const expanded = root.querySelector(".route-switch")?.open;
+  root.innerHTML = other + priorityStrip(queue, task?.id, controls) +
+    `<details class="route-switch" ${expanded?"open":""}><summary>別のタスクを選ぶ</summary><div class="route-choice" role="group" aria-label="取り組む領域">${gate("near","直近のTo do","flag")}${gate("future","第二象限","sprout")}</div>${picker}</details>`;
 }
 
 function renderActionDesk() {
@@ -366,12 +380,14 @@ function renderActionDesk() {
   const lane = (key, title, count, rows, empty) => `<section class="desk-lane desk-${key}"><div class="desk-lane-heading"><h2>${title}</h2><span>${count}</span></div>${rows[0] || `<p class="desk-empty">${empty}</p>`}${rows.length > 1 ? `<details data-lane="${key}" ${open.has(key) ? "open" : ""}><summary>ほか ${rows.length - 1}件</summary>${rows.slice(1).join("")}</details>` : ""}</section>`;
   let plan = {};
   try { plan = project ? readPlannerNotes(project.notes).plan : {}; } catch { /* Keep actions usable when legacy notes need repair. */ }
-  root.innerHTML = lane("near", "直近のTo do", `${near.length}件`, near.map(task => deskTaskRow(task)), '今日のタスクはありません') + futureLane(q2,candidates,open) + lane("routine", "毎日のルーチン", `${done}/${routines.length}`, ordered.map(routineRow), '日課はまだありません') + (plan.actionCue && plan.firstAction ? `<div class="desk-cue"><i data-lucide="signpost"></i><span>${escapeHtml(plan.actionCue)} → ${escapeHtml(plan.firstAction)}</span></div>` : "");
+  const priorityQueueTop = new Set(state.selectedDate===todayISO() && (!sprint || sprint.status==="finished") ? priorityQueue().slice(0,3).map(t=>t.id) : []);
+  const rest = near.filter(t=>!priorityQueueTop.has(t.id));
+  root.innerHTML = (rest.length ? `<details class="desk-rest" data-lane="near" ${open.has("near")?"open":""}><summary>ほかの直近のTo do · ${rest.length}件</summary>${rest.map(task=>deskTaskRow(task)).join("")}</details>` : "") + futureLane(q2,candidates,open) + lane("routine", "日課", `${done}/${routines.length}`, ordered.map(routineRow), '日課はまだありません') + (plan.actionCue && plan.firstAction ? `<div class="desk-cue"><i data-lucide="signpost"></i><span>${escapeHtml(plan.actionCue)} → ${escapeHtml(plan.firstAction)}</span></div>` : "");
 }
 
 function futureLane(planned,candidates,open){
   const group=(items,key,label,candidate)=>!items.length?"":`<p class="desk-suggestion">${label} · ${items.length}件</p>${items.slice(0,3).map(t=>deskTaskRow(t,candidate)).join("")}${items.length>3?`<details data-lane="${key}" ${open.has(key)?"open":""}><summary>${label}の残り${items.length-3}件</summary>${items.slice(3).map(t=>deskTaskRow(t,candidate)).join("")}</details>`:""}`;
-  return `<section class="desk-lane desk-future"><div class="desk-lane-heading"><h2>第2象限</h2><span>${planned.length+candidates.length}件</span></div>${group(planned,"q2-planned","今日の予定",false)}${group(candidates,"q2-candidates","追加候補",true)}${planned.length+candidates.length?"":'<p class="desk-empty">第2象限の予定・候補はありません</p>'}</section>`;
+  return `<section class="desk-lane desk-future"><div class="desk-lane-heading"><h2>第2象限</h2><span>${planned.length+candidates.length}件</span></div>${group(planned,"q2-planned","今日の予定",false)}${candidates.length?`<details data-lane="suggestions" ${open.has("suggestions")?"open":""}><summary>追加候補 · ${candidates.length}件</summary>${group(candidates,"q2-candidates","追加候補",true)}</details>`:""}${planned.length+candidates.length?"":'<p class="desk-empty">第2象限の予定・候補はありません</p>'}</section>`;
 }
 
 // Import is an explicit, additive snapshot. It never replaces an existing task or completion.
@@ -424,13 +440,19 @@ function showPlannerPanel(open, scroll = false) {
   const frame = document.getElementById("plannerBookFrame");
   if (!frame.getAttribute("src")) frame.src = frame.dataset.src;
   if (open && scroll) panel.scrollIntoView({ behavior: "smooth", block: "start" });
-  try { localStorage.setItem("planner-panel-open", String(open)); } catch { /* Layout preference only. */ }
+  if (!window.matchMedia("(max-width: 1100px)").matches) {
+    try { localStorage.setItem("planner-panel-open", String(open)); } catch { /* Layout preference only. */ }
+  }
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-  let panelOpen = !window.matchMedia("(max-width: 1100px)").matches;
+  let panelOpen = false;
   try { const pref=localStorage.getItem("planner-panel-open"); if(pref!==null) panelOpen=pref==="true"; } catch { /* Keep viewport default. */ }
-  showPlannerPanel(panelOpen);
+  showPlannerPanel(panelOpen && !window.matchMedia("(max-width: 1100px)").matches);
+  let pendingSettings = false;
+  document.getElementById("plannerBookFrame").addEventListener("load", () => {
+    if (pendingSettings) { postToPlanner("settings", {}); pendingSettings = false; }
+  });
   // Keep the existing editing controls and history; move execution ahead of the large map.
   const layout = document.querySelector(".daily-layout");
   const history = document.querySelector(".progress-hub");
@@ -439,6 +461,12 @@ document.addEventListener("DOMContentLoaded", () => {
     const button = event.target.closest("[data-action]");
     if (!button) return;
     const action = button.dataset.action;
+    if(action==="planner-settings"){
+      if (document.getElementById("gasDialog").open) closeGasDialog();
+      showPlannerPanel(true, true);
+      pendingSettings = !plannerToday;
+      postToPlanner("settings", {});
+    }
     if(action==="trade"){
       const records=executionRecords(),prev=state.trade,key=button.dataset.trade,next=tradeAction(prev,records,key);
       if(!next) return;
@@ -475,7 +503,10 @@ document.addEventListener("DOMContentLoaded", () => {
       routeChoice=button.dataset.route;renderActionDesk();refreshIcons();
       document.querySelector(`[data-route="${routeChoice}"]`)?.focus({preventScroll:true});
     }
-    if(action==="route-timer") document.getElementById("sprintClock").scrollIntoView({block:"center"});
+    if(action==="route-timer"){
+      document.getElementById("focusTools").open=true;
+      document.getElementById("sprintClock").scrollIntoView({block:"center"});
+    }
     if(action==="route-add") openTaskDialog("",{quadrant:routeChoice==="near"?"q1":"q2"});
     if (action === "planner-goal-open") { showPlannerPanel(true,true); postToPlanner("open",{tab:button.dataset.sheet,day:state.selectedDate}); }
     if (action === "planner-action-add") {
@@ -510,7 +541,10 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!saveAndRender()) { state = previous; render(); return; }
       document.getElementById("sprintDuration").value = button.dataset.minutes==="2"?"2":"5";
       startSprint();
-      if(sprint?.taskId===task.id) document.getElementById("sprintClock").scrollIntoView({block:"center"});
+      if(sprint?.taskId===task.id) {
+        document.getElementById("focusTools").open=true;
+        document.getElementById("sprintClock").scrollIntoView({block:"center"});
+      }
     }
   });
   document.addEventListener("change", event => {

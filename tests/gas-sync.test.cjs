@@ -207,6 +207,27 @@ test('daily plan is made after cloud load and not repeated by polling or reload'
   assert.equal(run('gasBaseline.state.dailyReviews[todayISO()].priorityMode'),'auto');
 });
 
+test('site connection test ignores stale phone settings and never adopts data or writes', async () => {
+  const {run}=browser();
+  run(`window.location={origin:'https://example.vercel.app',hostname:'example.vercel.app'};
+    const calls=[],previous=JSON.stringify({state,gasConfig});
+    gasProxyRequest=async action=>{calls.push(action);return action==='config'
+      ? {configured:true,spreadsheetId:'site-sheet'} : {...remote,spreadsheetId:'site-sheet'};};
+    const draft=gasFormDraft({elements:{connection:{value:'vercel'},autoSync:{checked:true}}});`);
+  assert.equal((await run('checkGasDraft(draft)')).spreadsheetId,'site-sheet');
+  assert.equal(run("calls.join(',')"),'config,load');
+  assert.equal(run('previous===JSON.stringify({state,gasConfig})'),true);
+  assert.equal(run('gasBaseline'),null);
+});
+
+test('a manual connection checks the new URL, rejects the wrong destination and preserves the old config', async () => {
+  const {run}=browser();
+  run(`const endpoint='https://script.google.com/macros/s/new-deployment/exec',previous=gasConfig.url;
+    let checked;gasJsonp=async(action,params,timeout,url)=>{checked=url;return remote;};`);
+  await assert.rejects(run("checkGasDraft({direct:true,url:endpoint,spreadsheetId:'another-spreadsheet-id'})"),err=>err.code==='WRONG_SPREADSHEET');
+  assert.equal(run('checked===endpoint && gasConfig.url===previous'),true);
+});
+
 test('first automatic load never replaces existing different local data', () => {
   const { run } = browser();
   run(`remote.state.tasks.push(normalizeTask({id:'dot-added',title:'Dot task',quadrant:'q2'})); applyAutomaticGasLoad(remote.state, remote.savedAt, remote);`);

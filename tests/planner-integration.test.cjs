@@ -442,6 +442,36 @@ function cloudFixture(s, initial) {
   };
   return {get remote(){return remote;},get saves(){return saves;},change(fn){fn(remote);revision='c'.repeat(64);}};
 }
+test('planner blocks GAS and sheet URLs before sending credentials; same-site restores access',async()=>{
+  const s=planner();
+  let calls=0;
+  s.context.fetch=async()=>{calls++;throw new Error('unexpected request')};
+  for(const url of ['https://script.google.com/macros/s/abc/exec','https://docs.google.com','https://site.example/api/load']){
+    s.run(`state.settings.apiUrl=${JSON.stringify(url)};state.settings.apiToken='secret';`);
+    await s.run('syncNow()');
+    assert.equal(s.run("document.getElementById('syncSettings').hidden"),false);
+  }
+  assert.equal(calls,0);
+  s.run("set('settings.apiUrl','')");
+  const fixture=cloudFixture(s,JSON.parse(s.run('JSON.stringify(state)')));
+  await s.run('syncNow()');
+  assert.equal(s.run('plannerReadConfirmed'),true);
+  assert.equal(fixture.saves,0);
+});
+
+test('planner distinguishes missing or rejected tokens and site login, keeping local input',async()=>{
+  const s=planner();
+  s.run("set('goals.rinen','local draft');plannerReadConfirmed=true");
+  for(const [token,type,expected] of [['','application/json',/未設定/],['bad','application/json',/一致しません/],['bad','text/html',/再ログイン/]]){
+    s.run(`state.settings.apiToken=${JSON.stringify(token)}`);
+    s.context.fetch=async()=>({ok:false,status:401,headers:{get:()=>type}});
+    await s.run('syncNow()');
+    assert.match(s.run("document.getElementById('syncMessage').textContent"),expected);
+    assert.equal(s.run('plannerReadConfirmed'),false);
+    assert.equal(s.run("JSON.parse(localStorage.getItem(KEY)).goals.rinen"),'local draft');
+  }
+});
+
 test('startup loads existing cloud without writing blank defaults',async()=>{
   const s=planner();const initial=JSON.parse(s.run('JSON.stringify(state)'));initial.goals.rinen='Existing';
   const fixture=cloudFixture(s,initial);await s.run('syncNow()');

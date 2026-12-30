@@ -130,6 +130,7 @@ function bindEvents() {
 
   $$("[data-view-button]").forEach((button) => {
     button.addEventListener("click", () => {
+      if (window.matchMedia("(max-width: 1100px)").matches) showPlannerPanel(false);
       activeView = button.dataset.viewButton;
       render();
       if (window.matchMedia?.("(max-width: 760px)").matches) window.scrollTo({ top: 0, behavior: "instant" });
@@ -151,6 +152,10 @@ function bindEvents() {
   $("#projectForm").addEventListener("submit", handleProjectSubmit);
   $("#taskDialogForm").addEventListener("submit", handleTaskDialogSubmit);
   $("#gasForm").addEventListener("submit", handleGasSettingsSubmit);
+  $("#gasForm").addEventListener("input", renderGasMode);
+  document.addEventListener("click", event => {
+    if (uiConfig.settingsOpen && !event.target.closest("#settingsToggle, .sync-more > summary")) toggleSettingsPanel();
+  });
   $("#spreadsheetInput").addEventListener("change", handleSpreadsheetImport);
   $("#showDone").addEventListener("change", renderQuadrants);
   $("#projectFilter").addEventListener("change", renderGantt);
@@ -167,6 +172,7 @@ function bindEvents() {
 
   $("#monthlyGoal").addEventListener("input", (event) => {
     setMonthlyGoal(state.selectedDate, event.target.value);
+    $("#goalPreview").textContent = event.target.value;
     scheduleSave();
   });
 
@@ -958,43 +964,56 @@ async function handleSpreadsheetImport(event) {
   }
 }
 
+function renderGasMode() {
+  const direct = $("#gasForm").elements.connection.value === "direct";
+  $("#gasManual").hidden = $("#gasManual").disabled = !direct;
+  $("#gasFeedback").textContent = direct ? "To do専用のURLと保存先IDが必要です。" : "サイトの保存先に接続します。URLやIDの入力は不要です。";
+}
+
+function gasFormDraft(form) {
+  const direct = form.elements.connection.value === "direct";
+  return {
+    url: direct ? form.elements.url.value.trim() : "",
+    spreadsheetId: direct ? form.elements.spreadsheetId.value.trim() : "",
+    autoSync: form.elements.autoSync.checked,
+    direct,
+  };
+}
+
+async function checkGasDraft(draft) {
+  let id = draft.spreadsheetId;
+  if (draft.direct) {
+    if (!isValidGasUrl(draft.url)) throw new Error("To do用の /exec で終わるURLを確認してください。");
+    if (!/^[a-zA-Z0-9_-]{20,}$/.test(id)) throw new Error("To do用のスプレッドシートIDを確認してください。");
+  } else {
+    if (!canUseVercelGasProxy()) throw new Error("公開サイトで開くか、GASに直接接続してください。");
+    const config = await gasProxyRequest("config");
+    if (!config.configured || !config.spreadsheetId) throw new Error("サイトのTo do用保存先が未設定です。");
+    id = config.spreadsheetId;
+  }
+  // Verify the draft without applying data or changing the synchronization baseline.
+  const result = draft.direct ? await gasJsonp("load", {}, 30000, draft.url) : await gasProxyRequest("load");
+  assertGasDestination(result, id);
+  return result;
+}
+
 function handleGasSettingsSubmit(event) {
   event.preventDefault();
-  const form = event.currentTarget;
-  const nextUrl = String(form.elements.url.value || "").trim();
-  const spreadsheetId = String(form.elements.spreadsheetId.value || "").trim();
-  if (nextUrl && !isValidGasUrl(nextUrl)) {
-    alert("GASのWebアプリURLを確認してください。");
-    return;
-  }
-  if (nextUrl && !/^[a-zA-Z0-9_-]{20,}$/.test(spreadsheetId)) {
-    alert("保存先のスプレッドシートIDを入力してください。");
-    return;
-  }
-
-  gasConfig = {
-    ...gasConfig,
-    url: nextUrl,
-    spreadsheetId,
-    autoSync: form.elements.autoSync.checked,
-  };
-  gasSyncBlocked = false;
-  saveGasConfig();
-  closeGasDialog();
-  $("#saveStatus").textContent = getGasConnectionMode() === "vercel" ? "Vercel GAS設定を使用" : gasConfig.url ? "GAS設定済み" : "GAS未設定";
-  if (gasConfig.autoSync) initialSyncReady = initializeAutomaticSync();
+  return gasTest(true);
 }
 
 function openGasDialog() {
   const form = $("#gasForm");
+  form.elements.connection.value = gasConfig.url || !canUseVercelGasProxy() ? "direct" : "vercel";
   form.elements.url.value = gasConfig.url || "";
-  form.elements.spreadsheetId.value = gasConfig.spreadsheetId || gasProxySpreadsheetId;
+  form.elements.spreadsheetId.value = gasConfig.spreadsheetId || "";
   form.elements.autoSync.checked = Boolean(gasConfig.autoSync);
 
   const dialog = $("#gasDialog");
   if (dialog.showModal) dialog.showModal();
   else dialog.setAttribute("open", "");
-  form.elements.url.focus();
+  renderGasMode();
+  form.elements.connection.focus();
   refreshIcons();
 }
 
@@ -1176,10 +1195,10 @@ function expectedGasSpreadsheetId() { return gasConfig.spreadsheetId || gasProxy
 
 function gasConnectionKey() { return getGasConnectionMode() === "direct" ? gasConfig.url : `${window.location.origin}${VERCEL_GAS_ENDPOINT}`; }
 
-function assertGasDestination(result) {
+function assertGasDestination(result, expectedId = expectedGasSpreadsheetId()) {
   if (!result?.ok) throw gasSyncError(result?.code || "GAS_ERROR", result?.error || "GASからデータを読み込めませんでした。");
   if (result.syncProtocol !== 2 || !result.atomicWrites) throw gasSyncError("UPGRADE_REQUIRED", "GASを最新版へ再デプロイし、Google Sheets APIサービスを有効にしてください。");
-  if (!expectedGasSpreadsheetId() || result.spreadsheetId !== expectedGasSpreadsheetId()) throw gasSyncError("WRONG_SPREADSHEET", "保存先のスプレッドシートIDが未設定、またはGASの接続先と一致しません。");
+  if (!expectedId || result.spreadsheetId !== expectedId) throw gasSyncError("WRONG_SPREADSHEET", "保存先のスプレッドシートIDが未設定、またはGASの接続先と一致しません。");
   if (typeof result.revision !== "string" || !result.revision) throw gasSyncError("UPGRADE_REQUIRED", "GASの更新版を確認できませんでした。");
 }
 
@@ -1232,20 +1251,38 @@ function applyLoadedGasState(loaded, remoteSavedAt, status) {
   return saved;
 }
 
-async function gasTest() {
-  if (!ensureGasReady({ openSettings: false })) return;
-  $("#saveStatus").textContent = "GAS確認中";
-
+async function gasTest(save = false) {
+  const form = $("#gasForm");
+  const draft = gasFormDraft(form);
+  const message = $("#gasFeedback");
+  const buttons = $$("#gasForm button[type='submit'], #gasForm [data-action='gas-test']");
+  buttons.forEach(button => button.disabled = true);
+  message.textContent = "接続先を確認中…";
   try {
-    const result = await readGasSnapshot();
-    assertGasDestination(result);
-    $("#saveStatus").textContent = "GAS接続OK";
-    alert(`GASに接続できました。\n保存先: ${result.spreadsheetName || "スプレッドシート"}\nID: ${result.spreadsheetId}\n更新競合の検出: 有効`);
-    // Reconcile against the saved baseline; never replace unsent edits on reconnect.
-    await gasLoad({ automatic: true, silent: true });
+    // Pausing an existing connection must also work when the service is offline.
+    const pausing = save && !draft.autoSync && draft.direct === Boolean(gasConfig.url)
+      && draft.url === (gasConfig.url || "") && draft.spreadsheetId === (gasConfig.spreadsheetId || "");
+    const result = pausing ? null : await checkGasDraft(draft);
+    if (!$("#gasDialog").open || JSON.stringify(draft) !== JSON.stringify(gasFormDraft(form))) return;
+    if (result) message.textContent = "接続確認済み：" + (result.spreadsheetName || "To do用スプレッドシート");
+    if (!save) return;
+    if (gasSaveInFlight || gasLoadInFlight) throw new Error("同期処理中です。終了後にもう一度保存してください。");
+    if (!flushPendingSave()) return;
+    const {direct, ...settings} = draft;
+    const next = {...gasConfig, ...settings};
+    localStorage.setItem(GAS_CONFIG_KEY, JSON.stringify(next));
+    clearTimeout(gasSaveTimer);
+    gasConfig = next;
+    hasStoredGasConfig = true;
+    if (!direct && result) { gasProxyAvailable = true; gasProxySpreadsheetId = result.spreadsheetId; }
+    gasSyncBlocked = gasReadConfirmed = false;
+    closeGasDialog();
+    $("#saveStatus").textContent = settings.autoSync ? "同期中" : "自動同期オフ";
+    if (settings.autoSync) initialSyncReady = gasLoad({ automatic: true, silent: true });
   } catch (error) {
-    $("#saveStatus").textContent = "GAS接続失敗";
-    alert(error.message || "GASに接続できませんでした。");
+    message.textContent = error.message || "接続できませんでした。";
+  } finally {
+    buttons.forEach(button => button.disabled = false);
   }
 }
 
@@ -1343,7 +1380,7 @@ async function gasProxyRequest(action, { method = "GET", payload = null, timeout
   }
 }
 
-function gasJsonp(action, params = {}, timeoutMs = 15000) {
+function gasJsonp(action, params = {}, timeoutMs = 15000, endpoint = gasConfig.url) {
   return new Promise((resolve, reject) => {
     const callbackName = `gasCallback_${Date.now()}_${Math.random().toString(16).slice(2)}`;
     const script = document.createElement("script");
@@ -1363,7 +1400,7 @@ function gasJsonp(action, params = {}, timeoutMs = 15000) {
       resolve(data);
     };
 
-    const url = new URL(gasConfig.url);
+    const url = new URL(endpoint);
     url.searchParams.set("action", action);
     url.searchParams.set("callback", callbackName);
     url.searchParams.set("_", String(Date.now()));
@@ -1523,6 +1560,7 @@ function renderDaily() {
   const month = monthKey(state.selectedDate);
   $("#todayDateLabel").textContent = formatLongDate(state.selectedDate);
   $("#monthlyGoalMonth").textContent = formatMonthLabel(month);
+  $("#goalPreview").textContent = getMonthlyGoal(month);
   setValueIfNotFocused("#monthlyGoal", getMonthlyGoal(month));
   setValueIfNotFocused("#mainGoal", review.mainGoal || "");
   setValueIfNotFocused("#reviewDone", review.reviewDone || "");
@@ -2209,6 +2247,7 @@ function chooseNextTask(taskId) {
   saveUiConfig();
   if (task.status === "保留") { task.status = "未着手"; saveState(); }
   render();
+  $("#focusTools").open = true;
   $("#executionPanel").scrollIntoView({ block: "start", behavior: "smooth" });
   $("#executionPanel [data-action='start-task'], #executionPanel [data-action='complete-task']")?.focus({ preventScroll: true });
 }
@@ -2836,6 +2875,7 @@ function renderCompletedTasks() {
 }
 
 function setEntryMode(mode) {
+  $("#todayLists").open = true;
   const existing = mode === "existing";
   $("#quickTaskForm").hidden = existing;
   $("#todayTaskPickerForm").hidden = !existing;
